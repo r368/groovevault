@@ -206,7 +206,23 @@ namespace gv
         juce::MemoryInputStream zipStream (zipData, zipSize, false);
         juce::ZipFile zip (zipStream);
         libraryRoot.createDirectory();
-        if (zip.uncompressTo (libraryRoot, true).failed())
+        // Unpack entry by entry. The GMD zip carries macOS "Icon\r" files whose names Windows
+        // can't write; skip anything like that instead of failing the whole pack.
+        int written = 0;
+        for (int i = 0; i < zip.getNumEntries(); ++i)
+        {
+            const auto* e = zip.getEntry (i);
+            if (e == nullptr) continue;
+            const auto& name = e->filename;
+            const auto leaf = name.fromLastOccurrenceOf ("/", false, false);
+            bool bad = leaf == "Icon\r" || leaf.startsWith ("._") || name.contains ("__MACOSX");
+            for (auto p = name.getCharPointer(); ! bad && ! p.isEmpty(); ++p)
+                bad = *p < 32 || juce::String (":*?\"<>|").containsChar (*p);
+            if (bad) continue;
+            if (zip.uncompressEntry (i, libraryRoot, true).wasOk() && ! name.endsWithChar ('/'))
+                ++written;
+        }
+        if (written == 0)
             return 0;
 
         if (progress) progress (0.3f);
