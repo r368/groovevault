@@ -475,7 +475,7 @@ public:
         expectEquals (juce::String (romanNumeral (chord ("G7"), C)), juce::String ("V7"));
         expectEquals (juce::String (romanNumeral (chord ("E7"), C)), juce::String ("V7/vi"));
         expectEquals (juce::String (romanNumeral (chord ("Fm"), C)), juce::String ("iv"));
-        expectEquals (juce::String (romanNumeral (chord ("Bdim"), C)), juce::String::fromUTF8 ("vii°"));
+        expectEquals (juce::String (romanNumeral (chord ("Bdim"), C)), juce::String::fromUTF8 ("vii\xc2\xb0"));
         expectEquals (juce::String (romanNumeral (chord ("C"), Am)), juce::String ("III"));
         expectEquals (juce::String (romanNumeral (chord ("E7"), Am)), juce::String ("V7"));
         expectEquals (juce::String (Am.name()), juce::String ("A minor"));

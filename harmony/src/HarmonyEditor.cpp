@@ -1130,8 +1130,7 @@ namespace hm
         {
             nowName = chordName (c);
             if (! proc.isPinned() && d.singleNote && d.chord.valid) nowName = juce::String (pcName (d.chord.rootPc, flats (d.chord))) + " note";
-            nowRole = roman (c) + " of " + juce::String (k.name()) + "  \xc2\xb7  " + functionName (functionOf (c, k));
-            nowRole = juce::String::fromUTF8 (nowRole.toRawUTF8());
+            nowRole = roman (c) + " of " + juce::String (k.name()) + juce::String::fromUTF8 ("  \xc2\xb7  ") + functionName (functionOf (c, k));
             for (int pc : c.pcs())
                 nowTones.push_back ({ pcName (pc, flats (c)), degreeLabel (pc - c.rootPc, c.el) });
             if (! proc.isPinned() && d.extras != 0)

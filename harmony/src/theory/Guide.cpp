@@ -1,5 +1,6 @@
 #include "Guide.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
 
@@ -114,7 +115,7 @@ namespace hm
                 for (auto& ch : r) if (ch == 'I' || ch == 'V') ch = (char) std::tolower ((unsigned char) ch);
             switch (c.el.triad)
             {
-                case Triad::Dim:   r += c.el.seventh == Seventh::Flat7 ? "ø7" : (c.el.seventh == Seventh::Dim7 ? "°7" : "°"); return r;
+                case Triad::Dim:   r += c.el.seventh == Seventh::Flat7 ? "\xc3\xb8" "7" : (c.el.seventh == Seventh::Dim7 ? "\xc2\xb0" "7" : "\xc2\xb0"); return r;
                 case Triad::Aug:   r += "+"; break;
                 case Triad::Sus2:  r += "sus2"; break;
                 case Triad::Sus4:  r += "sus4"; break;
