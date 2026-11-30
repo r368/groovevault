@@ -23,6 +23,7 @@ jobs:
         run: cmake -B build -A x64
 
       - name: Build (Release)
+        id: build
         run: cmake --build build --config Release --parallel
 
       - name: Unit tests
@@ -30,6 +31,7 @@ jobs:
         shell: cmd
 
       - name: Collect plugins
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           $out = "GrooveVault-Windows"
@@ -48,6 +50,7 @@ jobs:
           "@ | Out-File -Encoding utf8 "$out/INSTALL.txt"
 
       - name: Upload
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: GrooveVault-Windows

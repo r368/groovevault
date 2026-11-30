@@ -77,6 +77,23 @@ The built-in kit always plays GM, so it sounds right whatever map you pick.
 5. Drag **DRAG CONVERTED** onto a track, or Export.... **Save to library** adds it to your library (Source: User) so it
    works like any other groove.
 
+## Starting Ableton's timeline from the plugin
+
+Pressing play in Ableton always plays the selected groove in sync. To go the other way (press play in
+GrooveVault and have Ableton's timeline start), Ableton needs a one-time MIDI mapping, because it doesn't
+let VST3 plugins control its transport directly:
+
+1. Install **loopMIDI** (free, by Tobias Erichsen) and create a port (the default "loopMIDI Port" is fine).
+2. In GrooveVault, set **Control DAW play** (footer) to that loopMIDI port. The header button becomes **Play DAW**.
+3. In Ableton: Options > Preferences > Link, Tempo & MIDI. Under MIDI Ports, turn **Remote** on for the loopMIDI *input*.
+4. Press **Ctrl+M** (MIDI Map mode). Click Ableton's **Play** button, then click GrooveVault's **Play DAW**.
+   Click Ableton's **Stop** button, then click GrooveVault's **Stop DAW** (start Ableton playing first so the button says Stop).
+   Press Ctrl+M again to leave MIDI Map mode.
+5. Now Play DAW / Stop DAW start and stop Ableton, and the groove follows the timeline.
+
+GrooveVault sends CC 118 (play) and CC 119 (stop) on MIDI channel 16. In DAWs that let plugins control the
+transport, Play DAW works directly with no setup.
+
 ## Ableton: hearing the groove on your own instrument (MIDI Out)
 
 Ableton can take MIDI from a plugin on another track:

@@ -25,6 +25,12 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     addAndMakeVisible (auditionButton);
     auditionButton.onClick = [this]
     {
+        if (processor.canControlDaw())
+        {
+            // Start/stop the DAW itself; the groove follows its timeline.
+            processor.requestDawPlay (! processor.getHostState().isPlaying.load());
+            return;
+        }
         auto& pl = processor.getPlayer();
         pl.auditioning.store (! pl.auditioning.load());
         updateTransportButtons();
@@ -95,6 +101,25 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     outMidi.onClick    = [this] { if (outMidi.getToggleState())    processor.outputMode.store (1); };
     outBoth.onClick    = [this] { if (outBoth.getToggleState())    processor.outputMode.store (2); };
     outMidi.setTooltip ("Send the groove as MIDI to another track (see README for Ableton routing).");
+
+    // Footer: DAW transport control
+    addAndMakeVisible (dawLinkLabel);
+    dawLinkLabel.setColour (juce::Label::textColourId, theme::dimText);
+    dawLinkLabel.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (dawLinkBox);
+    dawLinkBox.setTooltip ("Ableton: pick your loopMIDI port, then MIDI-map Ableton's Play/Stop to GrooveVault's Play DAW button (see README).");
+    rebuildDawLinkChoices();
+    dawLinkBox.onChange = [this]
+    {
+        const auto name = dawLinkBox.getSelectedId() > 1 ? dawLinkBox.getText() : juce::String();
+        if (! processor.setTransportPort (name))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open MIDI port",
+                "GrooveVault couldn't open \"" + name + "\". If Ableton has it open as an output too, untick its Track/Remote output.", "OK", this);
+            dawLinkBox.setSelectedId (1, juce::dontSendNotification);
+        }
+        updateTransportButtons();
+    };
 
     // Footer: tempo for the audition clock
     addAndMakeVisible (useHostTempoToggle);
@@ -447,7 +472,14 @@ void GrooveVaultEditor::updateTransportButtons()
     const bool hostPlay = processor.getHostState().isPlaying.load();
     auto& pl = processor.getPlayer();
 
-    if (hostPlay)
+    if (processor.canControlDaw())
+    {
+        auditionButton.setEnabled (true);
+        auditionButton.setButtonText (hostPlay ? "Stop DAW" : "Play DAW");
+        auditionButton.setToggleState (hostPlay, juce::dontSendNotification);
+        auditionButton.setTooltip ("Starts and stops the DAW's timeline; the groove plays along in sync.");
+    }
+    else if (hostPlay)
     {
         auditionButton.setButtonText (pl.followHost.load() ? "Playing with DAW" : "DAW playing");
         auditionButton.setEnabled (false);
@@ -502,9 +534,21 @@ void GrooveVaultEditor::timerCallback()
         if (playChanged) updateTransportButtons();
     }
 
+    {
+        const auto shownPort = dawLinkBox.getSelectedId() > 1 ? dawLinkBox.getText() : juce::String();
+        if (shownPort != processor.getTransportPortName())
+            rebuildDawLinkChoices();
+    }
+
+    if (processor.canControlDaw() != dawControlShown)
+    {
+        dawControlShown = processor.canControlDaw();
+        updateTransportButtons();
+    }
+
     // Keep the audition button honest (the processor can stop it when the DAW starts).
     const bool auditioning = processor.getPlayer().auditioning.load();
-    if (! isPlaying && auditionButton.getToggleState() != auditioning)
+    if (! isPlaying && ! dawControlShown && auditionButton.getToggleState() != auditioning)
         updateTransportButtons();
 
     // Re-rank "For this BPM" when the tempo moves.
@@ -674,7 +718,10 @@ void GrooveVaultEditor::resized()
         mapBox.setBounds (row1.reduced (0, 3));
 
         useHostTempoToggle.setBounds (row2.removeFromLeft (120));
-        manualBpm.setBounds (row2.removeFromLeft (juce::jmin (240, row2.getWidth())));
+        manualBpm.setBounds (row2.removeFromLeft (juce::jmin (200, row2.getWidth())));
+        row2.removeFromLeft (8);
+        dawLinkLabel.setBounds (row2.removeFromLeft (juce::jmin (112, row2.getWidth())));
+        dawLinkBox.setBounds (row2.reduced (0, 3));
     }
 
     sideArea = area.removeFromLeft (170).reduced (8, 8);
@@ -724,6 +771,18 @@ void GrooveVaultEditor::layoutMain()
     main.removeFromBottom (6);
     listArea = main;
     list.setBounds (listArea);
+}
+
+void GrooveVaultEditor::rebuildDawLinkChoices()
+{
+    dawLinkBox.clear (juce::dontSendNotification);
+    dawLinkBox.addItem ("Off (plugin's own clock)", 1);
+    int id = 2;
+    for (auto& n : processor.getMidiOutputNames())
+        dawLinkBox.addItem (n, id++);
+    const auto current = processor.getTransportPortName();
+    if (current.isEmpty()) dawLinkBox.setSelectedId (1, juce::dontSendNotification);
+    else dawLinkBox.setText (current, juce::dontSendNotification);
 }
 
 // ------------------------------------------------------------- drum maps

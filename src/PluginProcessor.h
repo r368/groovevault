@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <atomic>
 #include "engine/GroovePlayer.h"
 #include "engine/KitSampler.h"
@@ -89,6 +90,16 @@ public:
     bool isPreviewingConverted() const noexcept { return previewingConverted; }
     void auditionInternalNote (int note)    { auditionNote.store (note); }
 
+    // ---- starting/stopping the DAW from the plugin ----
+    // Hosts that allow it (AudioPlayHead::canControlTransport) are driven directly. Ableton doesn't,
+    // so the plugin can also send MIDI CCs to a virtual port (loopMIDI) that Ableton MIDI-maps to Play/Stop.
+    static constexpr int dawPlayCC = 118, dawStopCC = 119, dawControlChannel = 16;
+    juce::StringArray getMidiOutputNames() const;
+    bool setTransportPort (const juce::String& deviceName);   // "" turns it off; false if it can't be opened
+    const juce::String& getTransportPortName() const noexcept { return transportPortName; }
+    bool canControlDaw() const noexcept { return transportOut != nullptr || hostCanControlTransport.load(); }
+    void requestDawPlay (bool play);
+
     std::atomic<int> outputMode { (int) OutputMode::BuiltIn };
 
     // UI-only state (tab, filters, search) persisted with the project.
@@ -122,6 +133,11 @@ private:
     juce::String pendingConverterPath, pendingConverterAssign, pendingOutputMap;
     juce::int64 selectedItemId = 0;
     juce::int64 pendingRestoreId = 0;
+
+    std::unique_ptr<juce::MidiOutput> transportOut;
+    juce::String transportPortName, pendingTransportPort;
+    std::atomic<bool> hostCanControlTransport { false };
+    std::atomic<int>  hostTransportRequest { 0 };   // 1 = play, 2 = stop (handled on the audio thread)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GrooveVaultProcessor)
 };

@@ -513,8 +513,17 @@ static KitTests kitTests;
 static ExportTests exportTests;
 static ImporterTests importerTests;
 
+// Print test progress to the console (JUCE's default logger goes to the debugger on Windows).
+struct StdoutLogger final : juce::Logger
+{
+    void logMessage (const juce::String& m) override { std::cout << m << std::endl; }
+};
+
 int main()
 {
+    StdoutLogger logger;
+    juce::Logger::setCurrentLogger (&logger);
+
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
     runner.runTestsInCategory ("GrooveVault");
@@ -524,5 +533,6 @@ int main()
         failures += runner.getResult (i)->failures;
 
     std::cout << (failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED: " + std::to_string (failures)) << std::endl;
+    juce::Logger::setCurrentLogger (nullptr);
     return failures == 0 ? 0 : 1;
 }

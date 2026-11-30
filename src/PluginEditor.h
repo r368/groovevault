@@ -84,6 +84,9 @@ private:
     juce::Label mapLabel { {}, "Drum map" };
     juce::ComboBox mapBox;
     juce::TextButton mapsButton { "Maps..." };
+    juce::Label dawLinkLabel { {}, "Control DAW play" };
+    juce::ComboBox dawLinkBox;
+    void rebuildDawLinkChoices();
     std::unique_ptr<gv::ConvertPanel> convertPanel;
     std::unique_ptr<gv::MapEditor> mapEditor;
     std::unique_ptr<gv::DragButton> dragButton;
@@ -96,6 +99,7 @@ private:
     double beatInBar = 1.0, loopPos = 0.0;
     int    seenLibraryGeneration = -1;
     bool   restoring = false;
+    bool   dawControlShown = false;
 
     juce::Rectangle<int> headerArea, sideArea, filterArea, listArea, infoArea, footerArea, mainArea;
 

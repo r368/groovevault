@@ -16,6 +16,7 @@ GrooveVaultProcessor::GrooveVaultProcessor()
 GrooveVaultProcessor::~GrooveVaultProcessor()
 {
     stopTimer();
+    transportOut.reset();
 }
 
 void GrooveVaultProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -52,6 +53,10 @@ void GrooveVaultProcessor::updateHostState (gv::TransportInfo& t)
         t.bpm = hostState.bpm.load();
         return;
     }
+
+    hostCanControlTransport.store (ph->canControlTransport());
+    if (const int req = hostTransportRequest.exchange (0); req != 0 && ph->canControlTransport())
+        ph->transportPlay (req == 1);
 
     t.hasHost      = true;
     t.hostPlaying  = pos->getIsPlaying();
@@ -147,6 +152,12 @@ void GrooveVaultProcessor::timerCallback()
 {
     player.collectGarbage();
 
+    if (pendingTransportPort.isNotEmpty())
+    {
+        setTransportPort (pendingTransportPort);   // MIDI devices are opened on the message thread
+        pendingTransportPort.clear();
+    }
+
     if (pendingOutputMap.isNotEmpty())
     {
         setOutputMap (pendingOutputMap);
@@ -220,6 +231,49 @@ void GrooveVaultProcessor::previewConvertedClip()
     }
 }
 
+juce::StringArray GrooveVaultProcessor::getMidiOutputNames() const
+{
+    juce::StringArray names;
+    for (auto& d : juce::MidiOutput::getAvailableDevices())
+        names.add (d.name);
+    return names;
+}
+
+bool GrooveVaultProcessor::setTransportPort (const juce::String& deviceName)
+{
+    transportOut.reset();
+    transportPortName.clear();
+    if (deviceName.isEmpty())
+        return true;
+
+    for (auto& d : juce::MidiOutput::getAvailableDevices())
+    {
+        if (d.name == deviceName)
+        {
+            transportOut = juce::MidiOutput::openDevice (d.identifier);
+            if (transportOut != nullptr)
+            {
+                transportPortName = deviceName;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void GrooveVaultProcessor::requestDawPlay (bool play)
+{
+    if (transportOut != nullptr)
+    {
+        // Press-and-release, so Ableton's MIDI-mapped Play/Stop buttons see one clean press.
+        const int cc = play ? dawPlayCC : dawStopCC;
+        transportOut->sendMessageNow (juce::MidiMessage::controllerEvent (dawControlChannel, cc, 127));
+        transportOut->sendMessageNow (juce::MidiMessage::controllerEvent (dawControlChannel, cc, 0));
+        return;
+    }
+    hostTransportRequest.store (play ? 1 : 2);
+}
+
 double GrooveVaultProcessor::getExportBpm() const
 {
     return hostState.hasHost.load() ? hostState.bpm.load() : player.manualBpm.load();
@@ -236,6 +290,7 @@ void GrooveVaultProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("useHostTempo", player.useHostTempo.load(), nullptr);
     state.setProperty ("manualBpm", player.manualBpm.load(), nullptr);
     state.setProperty ("outputMap", outputMapName, nullptr);
+    state.setProperty ("transportPort", transportPortName, nullptr);
     state.setProperty ("convSourceMap", converterSourceMap, nullptr);
     if (converter.isLoaded() && converter.getSourceFile().existsAsFile())
     {
@@ -269,6 +324,7 @@ void GrooveVaultProcessor::setStateInformation (const void* data, int sizeInByte
         uiState.copyPropertiesAndChildrenFrom (ui, nullptr);
 
     pendingOutputMap       = state.getProperty ("outputMap", "General MIDI").toString();
+    pendingTransportPort   = state.getProperty ("transportPort").toString();
     converterSourceMap     = state.getProperty ("convSourceMap", "General MIDI").toString();
     pendingConverterPath   = state.getProperty ("convClip").toString();
     pendingConverterAssign = state.getProperty ("convAssign").toString();
