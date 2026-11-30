@@ -1,0 +1,55 @@
+name: Build Windows VST3
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE download
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: juce-8.0.10-${{ runner.os }}
+
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build (Release)
+        run: cmake --build build --config Release --parallel
+
+      - name: Unit tests
+        run: build\GrooveVaultTests_artefacts\Release\GrooveVaultTests.exe
+        shell: cmd
+
+      - name: Collect plugins
+        shell: pwsh
+        run: |
+          $out = "GrooveVault-Windows"
+          New-Item -ItemType Directory -Force -Path "$out/VST3", "$out/Standalone" | Out-Null
+          Copy-Item -Recurse "build/GrooveVaultDrums_artefacts/Release/VST3/GrooveVault Drums.vst3"     "$out/VST3/"
+          Copy-Item -Recurse "build/GrooveVaultMelodic_artefacts/Release/VST3/GrooveVault Melodic.vst3" "$out/VST3/"
+          Copy-Item "build/GrooveVaultDrums_artefacts/Release/Standalone/*.exe"   "$out/Standalone/"
+          Copy-Item "build/GrooveVaultMelodic_artefacts/Release/Standalone/*.exe" "$out/Standalone/"
+          Copy-Item README.md, THIRD_PARTY_NOTICES.md "$out/"
+          Copy-Item resources/maps/drum_map_template.txt "$out/"
+          @"
+          GrooveVault by Red Media - install
+          1. Copy both folders in VST3\ into C:\Program Files\Common Files\VST3\
+          2. In Ableton: Options > Preferences > Plug-Ins > Rescan.
+          The Standalone\ apps run without a DAW for quick tests.
+          "@ | Out-File -Encoding utf8 "$out/INSTALL.txt"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: GrooveVault-Windows
+          path: GrooveVault-Windows
+          retention-days: 30

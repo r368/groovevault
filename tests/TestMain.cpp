@@ -1,0 +1,528 @@
+// GrooveVault unit tests: recommender, retiming, bar-switching, exporter, drum map, importer.
+// Run: build/GrooveVaultTests_artefacts/<Config>/GrooveVaultTests
+
+#include <juce_core/juce_core.h>
+#include <juce_audio_basics/juce_audio_basics.h>
+#include "../src/engine/Pattern.h"
+#include "../src/engine/DrumMap.h"
+#include "../src/engine/GroovePlayer.h"
+#include "../src/engine/KitSampler.h"
+#include "../src/engine/PolySynth.h"
+#include "../src/engine/ClipConverter.h"
+#include "../src/library/Recommender.h"
+#include "../src/library/Importer.h"
+#include "../src/export/MidiExporter.h"
+#include <cmath>
+#include <iostream>
+#include <map>
+#include <tuple>
+
+using namespace gv;
+
+namespace
+{
+    std::unique_ptr<Pattern> quarterNotes (int note, double lengthBeats = 4.0)
+    {
+        auto p = std::make_unique<Pattern>();
+        p->lengthBeats = lengthBeats;
+        for (int b = 0; b < (int) lengthBeats; ++b)
+        {
+            p->events.push_back ({ (double) b, true, note, 100 });
+            p->events.push_back ({ b + 0.1, false, note, 0 });
+        }
+        p->sortEvents();
+        return p;
+    }
+
+    struct Hit { juce::int64 sample; int note; };
+
+    // Runs the player against a fake host playing from ppq 0 for `seconds`.
+    std::vector<Hit> runHost (GroovePlayer& pl, double bpm, double sr, int block, double seconds,
+                              std::function<void (juce::int64)> beforeBlock = {})
+    {
+        std::vector<Hit> hits;
+        pl.prepare (sr);
+        const juce::int64 total = (juce::int64) (seconds * sr);
+        for (juce::int64 pos = 0; pos < total; pos += block)
+        {
+            if (beforeBlock) beforeBlock (pos);
+            TransportInfo t;
+            t.hasHost = true; t.hostPlaying = true; t.bpm = bpm;
+            t.ppq = (double) pos / sr * bpm / 60.0;
+            t.lastBarStart = std::floor (t.ppq / 4.0) * 4.0;
+            juce::MidiBuffer mb;
+            pl.process (t, block, mb);
+            for (const auto m : mb)
+                if (m.getMessage().isNoteOn())
+                    hits.push_back ({ pos + m.samplePosition, m.getMessage().getNoteNumber() });
+            pl.collectGarbage();
+        }
+        return hits;
+    }
+}
+
+class RecommenderTests final : public juce::UnitTest
+{
+public:
+    RecommenderTests() : juce::UnitTest ("Recommender", "GrooveVault") {}
+
+    void runTest() override
+    {
+        beginTest ("tempo distance counts half and double time");
+        expectWithinAbsoluteError (Recommender::tempoDistance (100.0, 85.0), 15.0, 1e-9);
+        expectWithinAbsoluteError (Recommender::tempoDistance (170.0, 85.0), 0.0, 1e-9);
+        expectWithinAbsoluteError (Recommender::tempoDistance (45.0, 90.0), 0.0, 1e-9);
+        expectWithinAbsoluteError (Recommender::tempoDistance (92.0, 90.0), 2.0, 1e-9);
+
+        beginTest ("ranking orders by fit with style bonus");
+        LibraryItem a, b, c, d;
+        a.id = 1; a.bpm = 120; a.style = "rock";
+        b.id = 2; b.bpm = 91;  b.style = "funk";
+        c.id = 3; c.bpm = 180; c.style = "funk";   // half time = 90
+        d.id = 4; d.bpm = 94;  d.style = "hiphop";
+        std::vector<const LibraryItem*> items { &a, &b, &c, &d };
+
+        auto r = Recommender::rank (items, 90.0, {}, 50);
+        expectEquals ((int) r.size(), 4);
+        expectEquals ((int) items[(size_t) r[0]]->id, 3);
+        expectEquals ((int) items[(size_t) r[1]]->id, 2);
+        expectEquals ((int) items[(size_t) r[3]]->id, 1);
+
+        auto r2 = Recommender::rank (items, 90.0, "hiphop", 2);
+        expectEquals ((int) r2.size(), 2);
+        expectEquals ((int) items[(size_t) r2[0]]->id, 3);   // 0
+        expectEquals ((int) items[(size_t) r2[1]]->id, 4);   // 4 - bonus 4 = 0, id tie-break after 3
+
+        beginTest ("one performance can't fill the list");
+        std::vector<LibraryItem> slices (6);
+        std::vector<const LibraryItem*> sp;
+        for (int i = 0; i < 6; ++i)
+        {
+            slices[(size_t) i].id = 10 + i; slices[(size_t) i].bpm = 90.0;
+            slices[(size_t) i].path = i < 5 ? "same.mid" : "other.mid";
+            sp.push_back (&slices[(size_t) i]);
+        }
+        auto r3 = Recommender::rank (sp, 90.0, {}, 50, 2);
+        expectEquals ((int) r3.size(), 3);
+    }
+};
+
+class PlayerTests final : public juce::UnitTest
+{
+public:
+    PlayerTests() : juce::UnitTest ("GroovePlayer", "GrooveVault") {}
+
+    void runTest() override
+    {
+        const double sr = 48000.0;
+
+        for (double bpm : { 85.0, 100.0, 137.3 })
+        {
+            for (int block : { 64, 441, 512 })
+            {
+                beginTest ("retimes to host BPM " + juce::String (bpm) + " / block " + juce::String (block));
+                GroovePlayer pl;
+                pl.setPattern (quarterNotes (36));
+                const auto hits = runHost (pl, bpm, sr, block, 10.0);
+
+                const double spb = sr * 60.0 / bpm;
+                const int expected = (int) std::floor (10.0 * sr / spb - 1.0e-9) + 1;
+                expect (std::abs ((int) hits.size() - expected) <= 1, "hit count " + juce::String ((int) hits.size()) + " vs " + juce::String (expected));
+                bool ok = true;
+                for (size_t i = 0; i < hits.size(); ++i)
+                    if (std::abs ((double) hits[i].sample - (double) i * spb) > 1.0) ok = false;
+                expect (ok, "every note-on lands on its beat within one sample, no doubles across block edges");
+            }
+        }
+
+        beginTest ("switches to a new pattern on the next bar");
+        {
+            GroovePlayer pl;
+            pl.setPattern (quarterNotes (36));
+            const double bpm = 120.0, spb = sr * 60.0 / bpm;   // 24000 samples per beat
+            const auto switchAt = (juce::int64) (spb * 5.5);   // mid bar 2
+            bool sent = false;
+            const auto hits = runHost (pl, bpm, sr, 512, 6.0, [&] (juce::int64 pos)
+            {
+                if (! sent && pos >= switchAt) { pl.setPattern (quarterNotes (38)); sent = true; }
+            });
+
+            juce::int64 firstSnare = -1, lastKick = -1;
+            for (auto& h : hits)
+            {
+                if (h.note == 38 && firstSnare < 0) firstSnare = h.sample;
+                if (h.note == 36) lastKick = h.sample;
+            }
+            expect (std::abs ((double) firstSnare - 8.0 * spb) <= 1.0, "new pattern starts at bar 3 (beat 8): " + juce::String (firstSnare));
+            expect (lastKick < firstSnare, "old pattern stops at the bar line");
+        }
+
+        beginTest ("switch instantly");
+        {
+            GroovePlayer pl;
+            pl.switchInstantly.store (true);
+            pl.setPattern (quarterNotes (36));
+            const double bpm = 120.0, spb = sr * 60.0 / bpm;
+            bool sent = false;
+            const auto hits = runHost (pl, bpm, sr, 512, 4.0, [&] (juce::int64 pos)
+            {
+                if (! sent && pos >= (juce::int64) (spb * 2.5)) { pl.setPattern (quarterNotes (38)); sent = true; }
+            });
+            juce::int64 firstSnare = -1;
+            for (auto& h : hits) if (h.note == 38) { firstSnare = h.sample; break; }
+            expect (std::abs ((double) firstSnare - 3.0 * spb) <= 1.0, "next beat after switching instantly");
+        }
+
+        beginTest ("audition clock when the DAW is stopped");
+        {
+            GroovePlayer pl;
+            pl.prepare (sr);
+            pl.setPattern (quarterNotes (36));
+            pl.useHostTempo.store (false);
+            pl.manualBpm.store (90.0);
+            pl.auditioning.store (true);
+            int ons = 0;
+            bool onBeat = true;
+            for (juce::int64 pos = 0; pos < (juce::int64) (sr * 4.0); pos += 256)
+            {
+                TransportInfo t; t.hasHost = true; t.hostPlaying = false; t.bpm = 140.0;
+                juce::MidiBuffer mb;
+                pl.process (t, 256, mb);
+                for (const auto m : mb)
+                    if (m.getMessage().isNoteOn())
+                        onBeat = onBeat && std::abs ((double) (pos + m.samplePosition) - ons++ * sr * 60.0 / 90.0) <= 1.0;
+            }
+            // Beats 0..6 at 90 BPM: beat 6 falls on the very last sample of the 4 s window.
+            expect (ons == 6 || ons == 7, "audition note count " + juce::String (ons));
+            expect (onBeat, "audition clock runs at the manual BPM (90), not the host's 140");
+        }
+    }
+};
+
+class KitTests final : public juce::UnitTest
+{
+public:
+    KitTests() : juce::UnitTest ("Built-in sounds", "GrooveVault") {}
+
+    void runTest() override
+    {
+        beginTest ("every GM drum note makes sound");
+        KitSampler kit;
+        kit.prepare (48000.0);
+        for (int note : { 36, 37, 38, 39, 42, 44, 46, 41, 45, 48, 49, 51, 53 })
+        {
+            juce::AudioBuffer<float> buf (2, 4800);
+            buf.clear();
+            juce::MidiBuffer mb;
+            mb.addEvent (juce::MidiMessage::noteOn (10, note, (juce::uint8) 110), 0);
+            kit.render (buf, mb);
+            const float peak = buf.getMagnitude (0, 0, buf.getNumSamples());
+            expect (peak > 0.05f && peak < 1.5f, "note " + juce::String (note) + " peak " + juce::String (peak));
+        }
+
+        beginTest ("poly synth plays a chord");
+        PolySynth synth;
+        synth.prepare (48000.0, 512);
+        juce::AudioBuffer<float> buf (2, 9600);
+        buf.clear();
+        juce::MidiBuffer mb;
+        for (int n : { 60, 64, 67 }) mb.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 0);
+        synth.render (buf, mb);
+        const float peak = buf.getMagnitude (0, 0, buf.getNumSamples());
+        expect (peak > 0.05f && peak < 1.5f, "synth peak " + juce::String (peak));
+    }
+};
+
+class ExportTests final : public juce::UnitTest
+{
+public:
+    ExportTests() : juce::UnitTest ("MidiExporter + DrumMap", "GrooveVault") {}
+
+    void runTest() override
+    {
+        beginTest ("GMD notes normalise to GM");
+        expectEquals (normaliseDrumNoteToGM (22), gm::closedHat);
+        expectEquals (normaliseDrumNoteToGM (26), gm::openHat);
+        expectEquals (normaliseDrumNoteToGM (36), gm::kick);
+        expectEquals (normaliseDrumNoteToGM (58), gm::floorTom);
+        {
+            // every note the GMD library produces must have a drum lane, or remapping would pass it through
+            for (int n : { 36, 37, 38, 42, 44, 46, 41, 45, 48, 49, 51, 53 })
+            {
+                Lane lane {};
+                expect (laneForInternalNote (n, lane), "GM note " + juce::String (n) + " has a lane");
+            }
+        }
+
+        beginTest ("export at host tempo keeps notes on the bar grid");
+        Pattern p;
+        p.lengthBeats = 8.0;   // 2 bars
+        p.channel = 10;
+        for (int i = 0; i < 8; ++i)
+        {
+            p.events.push_back ({ (double) i, true, 36, 100 });
+            p.events.push_back ({ i + 0.125, false, 36, 0 });
+        }
+        p.events.push_back ({ 7.5, true, 42, 90 });
+        p.events.push_back ({ 0.1, false, 42, 0 });   // wraps past the loop end
+        p.sortEvents();
+
+        auto mf = MidiExporter::render (p, 85.0, "test");
+        juce::MemoryOutputStream mos;
+        expect (mf.writeTo (mos, 1));
+
+        juce::MemoryInputStream mis (mos.getData(), mos.getDataSize(), false);
+        juce::MidiFile back;
+        expect (back.readFrom (mis));
+        expectEquals ((int) back.getTimeFormat(), 480);
+
+        double tempo = 0.0; int ons = 0; double maxTick = 0.0; bool onGrid = true;
+        for (auto* e : *back.getTrack (0))
+        {
+            const auto& m = e->message;
+            if (m.isTempoMetaEvent()) tempo = 60.0 / m.getTempoSecondsPerQuarterNote();
+            if (m.isNoteOn())
+            {
+                ++ons;
+                if (m.getNoteNumber() == 36 && std::fmod (m.getTimeStamp(), 480.0) > 1.0e-9) onGrid = false;
+            }
+            if (m.isNoteOnOrOff()) maxTick = std::max (maxTick, m.getTimeStamp());
+        }
+        expectWithinAbsoluteError (tempo, 85.0, 0.01);
+        expectEquals (ons, 9);
+        expect (onGrid, "kicks on quarter notes");
+        expect (maxTick <= 8.0 * 480.0, "nothing past the 2-bar loop end");
+
+        beginTest ("safe temp names");
+        expectEquals (MidiExporter::safeFileName ("Funk groove1 - D1 #3", 85.2), juce::String ("Funk_groove1_-_D1_3_85bpm.mid"));
+    }
+};
+
+class ImporterTests final : public juce::UnitTest
+{
+public:
+    ImporterTests() : juce::UnitTest ("Importer", "GrooveVault") {}
+
+    void runTest() override
+    {
+        beginTest ("csv + time signature parsing");
+        auto row = Importer::parseCsvLine ("a,\"b,c\",d");
+        expectEquals (row.size(), 3);
+        expectEquals (row[1], juce::String ("b,c"));
+        int n = 0, d = 0;
+        Importer::parseTimeSig ("6-8", n, d);  expect (n == 6 && d == 8);
+        Importer::parseTimeSig ("junk", n, d); expect (n == 4 && d == 4);
+
+        for (auto [zipPath, pack, minItems] : { std::tuple { juce::String (GV_TEST_GMD_ZIP), Importer::Pack::GrooveMidiDataset, 1150 },
+                                                std::tuple { juce::String (GV_TEST_MELODIC_ZIP), Importer::Pack::MelodicStarter, 1152 } })
+        {
+            beginTest ("installs bundled pack " + juce::File (zipPath).getFileName());
+            juce::MemoryBlock zip;
+            expect (juce::File (zipPath).loadFileAsData (zip));
+
+            auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("gv_test_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+            LibraryDB db;
+            expect (db.open (tmp.getChildFile ("library.db")));
+            const int added = Importer::installBundledPack (db, zip.getData(), zip.getSize(), tmp.getChildFile ("Packs"), pack, {});
+            logMessage ("items added: " + juce::String (added));
+            expect (added >= minItems);
+
+            auto items = db.loadAllItems();
+            expectEquals ((int) items.size(), added);
+
+            // Every item's MIDI loads into a non-empty loop of the right length.
+            int empty = 0, checked = 0;
+            for (size_t i = 0; i < items.size(); i += 37)
+            {
+                juce::FileInputStream in ((juce::File (items[i].path)));
+                juce::MidiFile mf;
+                expect (in.openedOk() && mf.readFrom (in));
+                auto p = patternFromMidiFile (mf, items[i].startBeat, items[i].lengthBeats, pack == Importer::Pack::GrooveMidiDataset);
+                if (p.events.empty()) ++empty;
+                expectWithinAbsoluteError (p.lengthBeats, items[i].lengthBeats, 1e-9);
+                ++checked;
+            }
+            expectEquals (empty, 0);
+            logMessage ("patterns checked: " + juce::String (checked));
+
+            db.setFavourite (items[0].id, true);
+            expect (db.loadAllItems()[0].favourite);
+
+            db.close();
+            tmp.deleteRecursively();
+        }
+    }
+};
+
+class DrumMapTests final : public juce::UnitTest
+{
+public:
+    DrumMapTests() : juce::UnitTest ("Drum maps + converter", "GrooveVault") {}
+
+    void runTest() override
+    {
+        beginTest ("note names (Ableton: C1 = 36, C3 = 60)");
+        expectEquals (parseNoteToken ("36"), 36);
+        expectEquals (parseNoteToken ("C1"), 36);
+        expectEquals (parseNoteToken ("C3"), 60);
+        expectEquals (parseNoteToken ("F#1"), 42);
+        expectEquals (parseNoteToken ("Db2"), 49);
+        expectEquals (parseNoteToken ("C-2"), 0);
+        expectEquals (parseNoteToken ("Kick"), -1);
+        expectEquals (noteName (36), juce::String ("C1 (36)"));
+
+        beginTest ("guessing drums from names");
+        auto guess = [this] (const char* text, Lane want)
+        {
+            Lane l {};
+            const bool ok = guessLaneFromText (text, l);
+            expect (ok && l == want, juce::String (text) + " -> " + (ok ? laneName (l) : juce::String ("nothing")));
+        };
+        guess ("Kick In", Lane::Kick);
+        guess ("BD", Lane::Kick);
+        guess ("Snare Rimshot", Lane::SnareRim);
+        guess ("Snare Center", Lane::Snare);
+        guess ("Sidestick", Lane::SideStick);
+        guess ("HH Tip Closed", Lane::HatClosed);
+        guess ("Hi-Hat Pedal", Lane::HatPedal);
+        guess ("Hihat Open 3", Lane::HatOpen);
+        guess ("Hi Hat Half Open", Lane::HatHalf);
+        guess ("Tom 1", Lane::Tom1);
+        guess ("Rack Tom 2", Lane::Tom2);
+        guess ("Floor Tom", Lane::Tom3);
+        guess ("Floor Tom 2", Lane::Tom4);
+        guess ("Crash Right", Lane::Crash2);
+        guess ("Crash 1 Edge", Lane::Crash1);
+        guess ("Ride Bell", Lane::RideBell);
+        guess ("China", Lane::China);
+        Lane l {};
+        expect (! guessLaneFromText ("Vibraslap", l));
+
+        beginTest ("text note list import");
+        DrumMap m;
+        juce::String err;
+        const char* text = "# my kit\n36 Kick\nSnare=38\n40, Snare Rimshot\nC#1 Side Stick\n42 HH Closed\n"
+                           "21 HH Closed Tip\n46 HH Open\n44 HH Pedal\n48 Tom 1\n41 Floor Tom 2\n49 Crash Left\n57 Crash Right\n"
+                           "51 Ride\n53 Ride Bell\n99 Vibraslap\n";
+        expect (parseDrumMapText (text, "Test Kit", m, err));
+        expectEquals (m.outputNote (Lane::Kick), 36);
+        expectEquals (m.outputNote (Lane::SideStick), 37);
+        expectEquals ((int) m[Lane::HatClosed].size(), 2);
+        expectEquals (m.outputNote (Lane::HatHalf), 46);   // falls back to open hat
+        expectEquals (m.outputNote (Lane::Tom3), 41);      // Tom 3 missing -> Tom 4
+        expect (err.contains ("1 entries"), err);
+        Lane back {};
+        expect (m.laneForNote (21, back) && back == Lane::HatClosed);
+
+        beginTest ("gvmap round trip");
+        const auto json = juce::JSON::toString (m.toJson());
+        DrumMap m2;
+        expect (DrumMap::fromJson (juce::JSON::parse (json), m2));
+        expectEquals (m2.name, juce::String ("Test Kit"));
+        for (int i = 0; i < numLanes; ++i)
+            expect (m2[(Lane) i] == m[(Lane) i]);
+
+        beginTest ("Cubase .drm import");
+        auto drmFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("gv_test.drm");
+        drmFile.replaceWithText (R"(<?xml version="1.0" encoding="utf-8"?>
+<DrumMap>
+   <string name="Name" value="Cubase Kit" wide="true"/>
+   <list name="Map" type="list">
+      <item><int name="INote" value="36"/><int name="ONote" value="24"/><string name="Name" value="Kick" wide="true"/></item>
+      <item><int name="INote" value="38"/><int name="ONote" value="26"/><string name="Name" value="Snare" wide="true"/></item>
+      <item><int name="INote" value="42"/><int name="ONote" value="30"/><string name="Name" value="Closed Hi-Hat" wide="true"/></item>
+   </list>
+</DrumMap>)");
+        DrumMap cub;
+        expect (loadDrumMapFile (drmFile, cub, err), err);
+        expectEquals (cub.name, juce::String ("Cubase Kit"));
+        expectEquals (cub.outputNote (Lane::Kick), 24);
+        expectEquals (cub.outputNote (Lane::HatClosed), 30);
+        drmFile.deleteFile();
+
+        beginTest ("output table: library GM -> target map");
+        const auto table = m.buildOutputTable();
+        expectEquals (table[36], 36);
+        expectEquals (table[41], 41);
+        expectEquals (table[45], 48);   // Tom 2 missing -> Tom 1 (48)
+        expectEquals (table[34], 46);   // internal half-open hat -> open hat
+        expectEquals (table[100], 100); // non-drum notes pass through
+
+        beginTest ("convert a clip from one kit's notes to another's");
+        // Source clip written for "Test Kit": kick 36, hat 21 (closed tip), snare 40 (rimshot), note 99 (unknown)
+        juce::MidiMessageSequence seq;
+        seq.addEvent (juce::MidiMessage::tempoMetaEvent (60000000 / 90), 0);
+        int t = 0;
+        for (int bar = 0; bar < 2; ++bar)
+            for (int beat = 0; beat < 4; ++beat, t += 480)
+            {
+                seq.addEvent (juce::MidiMessage::noteOn (1, beat % 2 == 0 ? 36 : 40, (juce::uint8) 100), t);
+                seq.addEvent (juce::MidiMessage::noteOff (1, beat % 2 == 0 ? 36 : 40), t + 100);
+                seq.addEvent (juce::MidiMessage::noteOn (1, 21, (juce::uint8) 80), t);
+                seq.addEvent (juce::MidiMessage::noteOff (1, 21), t + 100);
+            }
+        seq.addEvent (juce::MidiMessage::noteOn (1, 99, (juce::uint8) 80), 240);
+        seq.addEvent (juce::MidiMessage::noteOff (1, 99), 300);
+        seq.updateMatchedPairs();
+        juce::MidiFile clip;
+        clip.setTicksPerQuarterNote (480);
+        clip.addTrack (seq);
+
+        ClipConverter conv;
+        expect (conv.loadFromMidi (clip, "clip", err), err);
+        expectWithinAbsoluteError (conv.getBpm(), 90.0, 0.01);
+        expectEquals (conv.getBars(), 2);
+        expectEquals ((int) conv.getNotes().size(), 4);
+        conv.autoAssign (m);
+        expectEquals (conv.getAssignment (21), (int) Lane::HatClosed);
+        expectEquals (conv.getAssignment (40), (int) Lane::SnareRim);
+        expectEquals (conv.getAssignment (99), ClipConverter::ignore);
+        conv.setAssignment (40, (int) Lane::Snare);   // user changes rimshot -> snare
+
+        // Target: a made-up VST layout
+        DrumMap target;
+        target.name = "Target";
+        target[Lane::Kick] = { 24 };
+        target[Lane::Snare] = { 26 };
+        target[Lane::HatClosed] = { 30 };
+        const auto tt = target.buildOutputTable();
+
+        auto p = conv.buildPattern();
+        expect (p != nullptr);
+        auto out = MidiExporter::render (*p, 120.0, "x", &tt);
+        std::map<int, int> counts;
+        for (auto* e : *out.getTrack (0))
+            if (e->message.isNoteOn()) ++counts[e->message.getNoteNumber()];
+        expectEquals (counts[24], 4);
+        expectEquals (counts[26], 4);
+        expectEquals (counts[30], 8);
+        expectEquals ((int) counts.size(), 3);   // note 99 dropped, nothing else leaks
+
+        beginTest ("assignments persist");
+        ClipConverter c2;
+        expect (c2.loadFromMidi (clip, "clip", err));
+        c2.assignmentsFromString (conv.assignmentsToString());
+        expectEquals (c2.getAssignment (40), (int) Lane::Snare);
+    }
+};
+
+static DrumMapTests drumMapTests;
+static RecommenderTests recommenderTests;
+static PlayerTests playerTests;
+static KitTests kitTests;
+static ExportTests exportTests;
+static ImporterTests importerTests;
+
+int main()
+{
+    juce::UnitTestRunner runner;
+    runner.setAssertOnFailure (false);
+    runner.runTestsInCategory ("GrooveVault");
+
+    int failures = 0;
+    for (int i = 0; i < runner.getNumResults(); ++i)
+        failures += runner.getResult (i)->failures;
+
+    std::cout << (failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED: " + std::to_string (failures)) << std::endl;
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,28 @@
+# GrooveVault drum map template
+# Fill in the note number your drum VST uses for each drum (from its manual's MIDI note chart),
+# delete lines for drums the kit doesn't have, then save and import it in GrooveVault Drums:
+# Maps... > Import map file (or drop the file onto the plugin).
+# Format: <note> <drum name>. Note names also work, Ableton style (C1 = 36).
+# List a drum more than once to add extra notes (e.g. several hi-hat articulations); the first is used for output.
+
+36 Kick
+38 Snare
+40 Snare Rimshot
+37 Side Stick
+39 Clap
+42 Hi-Hat Closed
+34 Hi-Hat Half Open
+46 Hi-Hat Open
+44 Hi-Hat Pedal
+48 Tom 1 (high)
+45 Tom 2 (mid)
+43 Tom 3 (low/floor)
+41 Tom 4 (floor)
+49 Crash 1
+57 Crash 2
+52 China
+55 Splash
+51 Ride
+53 Ride Bell
+56 Cowbell
+54 Tambourine
