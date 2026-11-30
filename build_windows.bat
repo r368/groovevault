@@ -1,8 +1,8 @@
 @echo off
-REM Builds GrooveVault Drums + GrooveVault Melodic (VST3 + Standalone) with Visual Studio 2022,
+REM Builds GrooveVault Drums + GrooveVault Melodic (VST3 + Standalone) with Visual Studio 2022 or newer,
 REM then runs the unit tests. First run downloads JUCE 8 automatically (needs git + internet).
 cd /d "%~dp0"
-cmake -B build -G "Visual Studio 17 2022" -A x64 || goto :error
+cmake -B build -A x64 || goto :error
 cmake --build build --config Release || goto :error
 build\GrooveVaultTests_artefacts\Release\GrooveVaultTests.exe || echo WARNING: some unit tests failed - see above.
 echo.

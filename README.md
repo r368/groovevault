@@ -22,7 +22,7 @@ Double-click `build_windows.bat`. It builds both plugins and runs the unit tests
 The first run downloads JUCE (a few minutes). Or by hand, from a "Developer Command Prompt for VS 2022":
 
 ```
-cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake -B build -A x64
 cmake --build build --config Release
 build\GrooveVaultTests_artefacts\Release\GrooveVaultTests.exe
 ```
