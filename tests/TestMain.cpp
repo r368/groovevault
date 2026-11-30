@@ -9,6 +9,7 @@
 #include "../src/engine/KitSampler.h"
 #include "../src/engine/PolySynth.h"
 #include "../src/engine/ClipConverter.h"
+#include "../src/engine/AudioToMidi.h"
 #include "../src/library/Recommender.h"
 #include "../src/library/Importer.h"
 #include "../src/library/GrooveSearch.h"
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <map>
 #include <tuple>
+#include <set>
 
 using namespace gv;
 
@@ -33,6 +35,63 @@ namespace
         }
         p->sortEvents();
         return p;
+    }
+
+
+    // Plays a pattern on the built-in kit into an audio buffer (a stand-in for a drum loop recording).
+    juce::AudioBuffer<float> renderLoop (const Pattern& p, double bpm, double sr)
+    {
+        KitSampler kit;
+        kit.prepare (sr);
+        const int total = (int) std::lround (p.lengthBeats * 60.0 / bpm * sr);
+        juce::AudioBuffer<float> out (2, total);
+        out.clear();
+        constexpr int block = 512;
+        for (int pos = 0; pos < total; pos += block)
+        {
+            const int n = std::min (block, total - pos);
+            juce::MidiBuffer mb;
+            for (auto& e : p.events)
+            {
+                const int at = (int) std::lround (e.beat * 60.0 / bpm * sr);
+                if (e.isNoteOn && at >= pos && at < pos + n)
+                    mb.addEvent (juce::MidiMessage::noteOn (10, e.note, (juce::uint8) e.velocity), at - pos);
+            }
+            juce::AudioBuffer<float> sub (out.getArrayOfWritePointers(), 2, pos, n);
+            kit.render (sub, mb);
+        }
+        return out;
+    }
+
+    // Drum class of a GM note for scoring transcriptions: 0 kick, 1 snare, 2 hats, -1 other.
+    int drumClass (int note)
+    {
+        if (note == 35 || note == 36) return 0;
+        if (note == 37 || note == 38 || note == 39 || note == 40) return 1;
+        if (note == 42 || note == 44 || note == 46 || note == 34) return 2;
+        if (note == 49 || note == 51 || note == 52 || note == 53 || note == 55 || note == 57 || note == 59) return 2;   // cymbals read as hats
+        return -1;
+    }
+
+    // F1 per class between two sets of quantised hits.
+    std::array<float, 3> classF1 (const Pattern& truth, const Pattern& got, std::array<int, 3>* truthCounts = nullptr)
+    {
+        std::array<float, 3> f1 {};
+        for (int c = 0; c < 3; ++c)
+        {
+            std::set<int> t, g;
+            for (auto& e : truth.events) if (e.isNoteOn && e.velocity >= 45 && drumClass (e.note) == c) t.insert ((int) std::lround (e.beat * 4.0));
+            for (auto& e : got.events)   if (e.isNoteOn && drumClass (e.note) == c) g.insert ((int) std::lround (e.beat * 4.0));
+            int both = 0;
+            for (int x : g) if (t.count (x)) ++both;
+            if (truthCounts) (*truthCounts)[(size_t) c] = (int) t.size();
+            // Ghost notes in the truth may be found or not; neither counts.
+            for (auto& e : truth.events)
+                if (e.isNoteOn && e.velocity < 45 && drumClass (e.note) == c)
+                    g.erase ((int) std::lround (e.beat * 4.0));
+            f1[(size_t) c] = (t.empty() && g.empty()) ? 1.0f : (2.0f * both) / (float) (t.size() + g.size());
+        }
+        return f1;
     }
 
     struct Hit { juce::int64 sample; int note; };
@@ -414,6 +473,42 @@ public:
                 expect (halfFeel > 0);
             }
 
+            if (pack == Importer::Pack::GrooveMidiDataset)
+            {
+                beginTest ("audio to MIDI on 40 GMD loops played on the built-in kit");
+                std::array<double, 3> sum {}, sumAuto {};
+                int n = 0, tempoOk = 0;
+                juce::Random rnd (7);
+                for (int tries = 0; tries < 400 && n < 40; ++tries)
+                {
+                    const auto& it = items[(size_t) rnd.nextInt ((int) items.size())];
+                    if (it.bars != 2 || it.timeSigNum != 4 || it.kind != "beat") continue;
+                    juce::FileInputStream in ((juce::File (it.path)));
+                    juce::MidiFile mf;
+                    if (! in.openedOk() || ! mf.readFrom (in)) continue;
+                    auto truth = patternFromMidiFile (mf, it.startBeat, it.lengthBeats, true);
+                    const auto audio = renderLoop (truth, it.bpm, 44100.0);
+
+                    AudioToMidi::Settings st;
+                    st.bpm = it.bpm;
+                    st.beatOneAtFirstHit = false;   // GMD slices are cut on the bar line, often with a rest first
+                    const auto f1 = classF1 (truth, AudioToMidi::transcribe (audio, 44100.0, st).toPattern());
+                    st.bpm = 0.0;
+                    const auto autoRes = AudioToMidi::transcribe (audio, 44100.0, st);
+                    if (std::abs (autoRes.bpm - it.bpm) < 1.5) ++tempoOk;
+                    const auto f1a = classF1 (truth, autoRes.toPattern());
+                    for (int c = 0; c < 3; ++c) { sum[(size_t) c] += f1[(size_t) c]; sumAuto[(size_t) c] += f1a[(size_t) c]; }
+                    ++n;
+                }
+                logMessage ("loops: " + juce::String (n) + "  F1 kick/snare/hat (tempo given): "
+                            + juce::String (sum[0] / n, 2) + " / " + juce::String (sum[1] / n, 2) + " / " + juce::String (sum[2] / n, 2)
+                            + "   (tempo detected): " + juce::String (sumAuto[0] / n, 2) + " / " + juce::String (sumAuto[1] / n, 2)
+                            + " / " + juce::String (sumAuto[2] / n, 2) + "   tempo right: " + juce::String (tempoOk) + "/" + juce::String (n));
+                expect (n >= 30);
+                expect (sum[0] / n > 0.85 && sum[1] / n > 0.75 && sum[2] / n > 0.75);
+                expect (tempoOk >= n * 3 / 4);
+            }
+
             db.setFavourite (items[0].id, true);
             expect (db.loadAllItems()[0].favourite);
 
@@ -696,6 +791,64 @@ public:
     }
 };
 
+class AudioToMidiTests final : public juce::UnitTest
+{
+public:
+    AudioToMidiTests() : juce::UnitTest ("Audio to MIDI", "GrooveVault") {}
+
+    void runTest() override
+    {
+        // A plain rock beat, 2 bars at 100 BPM: kick 1, 3, 3-and; snare 2, 4; 8th hats; open hat on the last "and".
+        Pattern truth;
+        truth.lengthBeats = 8.0;
+        for (int bar = 0; bar < 2; ++bar)
+        {
+            const double o = bar * 4.0;
+            for (double k : { 0.0, 2.0, 2.5 }) truth.events.push_back ({ o + k, true, 36, 110 });
+            for (double sn : { 1.0, 3.0 })     truth.events.push_back ({ o + sn, true, 38, 115 });
+            for (int h = 0; h < 8; ++h)
+                truth.events.push_back ({ o + h * 0.5, true, (bar == 1 && h == 7) ? 46 : 42, h % 2 ? 70 : 95 });
+        }
+        truth.sortEvents();
+
+        for (double sr : { 44100.0, 48000.0 })
+        {
+            beginTest ("rock beat at 100 BPM, " + juce::String ((int) sr) + " Hz");
+            const auto audio = renderLoop (truth, 100.0, sr);
+            const auto r = AudioToMidi::transcribe (audio, sr, {});
+            logMessage (r.summary());
+            expect (r.bpmDetected);
+            expectWithinAbsoluteError (r.bpm, 100.0, 1.0);
+            expectEquals (r.bars, 2);
+            const auto f1 = classF1 (truth, r.toPattern());
+            logMessage ("F1 kick " + juce::String (f1[0], 2) + "  snare " + juce::String (f1[1], 2) + "  hat " + juce::String (f1[2], 2));
+            expect (f1[0] > 0.9f && f1[1] > 0.9f && f1[2] > 0.85f);
+        }
+
+        beginTest ("given tempo, MIDI file comes out a whole loop");
+        {
+            AudioToMidi::Settings st;
+            st.bpm = 100.0;
+            const auto r = AudioToMidi::transcribe (renderLoop (truth, 100.0, 44100.0), 44100.0, st);
+            expect (! r.bpmDetected);
+            const auto mf = r.toMidiFile();
+            ClipConverter c;
+            juce::String err;
+            expect (c.loadFromMidi (mf, "loop", err), err);
+            expectEquals (c.getBars(), 2);
+            expectWithinAbsoluteError (c.getBpm(), 100.0, 0.01);
+        }
+
+        beginTest ("silence gives no hits");
+        {
+            juce::AudioBuffer<float> quiet (1, 44100);
+            quiet.clear();
+            expect (AudioToMidi::transcribe (quiet, 44100.0, {}).hits.empty());
+        }
+    }
+};
+
+static AudioToMidiTests audioToMidiTests;
 static SearchTests searchTests;
 static DrumMapTests drumMapTests;
 static RecommenderTests recommenderTests;

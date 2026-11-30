@@ -35,6 +35,7 @@ set(GV_ENGINE_SOURCES
     src/engine/KitSampler.cpp
     src/engine/PolySynth.cpp
     src/engine/ClipConverter.cpp
+    src/engine/AudioToMidi.cpp
     src/library/Recommender.cpp
     src/library/GrooveSearch.cpp
     src/library/Importer.cpp
