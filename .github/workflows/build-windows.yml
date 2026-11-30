@@ -30,6 +30,11 @@ jobs:
         run: build\GrooveVaultTests_artefacts\Release\GrooveVaultTests.exe
         shell: cmd
 
+      - name: Harmony unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: build\harmony\HarmonyTests_artefacts\Release\HarmonyTests.exe
+        shell: cmd
+
       - name: Collect plugins
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
@@ -55,4 +60,29 @@ jobs:
         with:
           name: GrooveVault-Windows
           path: GrooveVault-Windows
+          retention-days: 30
+
+      - name: Collect Harmony plugins
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $out = "GrooveVault-Harmony-Windows"
+          New-Item -ItemType Directory -Force -Path "$out/VST3", "$out/Standalone" | Out-Null
+          Copy-Item -Recurse "build/harmony/GrooveVaultHarmony_artefacts/Release/VST3/GrooveVault Harmony.vst3"          "$out/VST3/"
+          Copy-Item -Recurse "build/harmony/GrooveVaultHarmonyLink_artefacts/Release/VST3/GrooveVault Harmony Link.vst3" "$out/VST3/"
+          Copy-Item "build/harmony/GrooveVaultHarmony_artefacts/Release/Standalone/*.exe" "$out/Standalone/"
+          Copy-Item harmony/README.md "$out/"
+          @"
+          GrooveVault Harmony by Red Media - install
+          1. Copy both folders in VST3\ into C:\Program Files\Common Files\VST3\
+          2. In Ableton: Options > Settings > Plug-Ins > Rescan.
+          3. Read README.md for the 2-minute setup (Harmony on one track, Harmony Link on every instrument track).
+          "@ | Out-File -Encoding utf8 "$out/INSTALL.txt"
+
+      - name: Upload Harmony
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: GrooveVault-Harmony-Windows
+          path: GrooveVault-Harmony-Windows
           retention-days: 30

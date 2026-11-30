@@ -112,3 +112,6 @@ if (GV_BUILD_TESTS)
         gv_sqlite juce::juce_core juce::juce_audio_basics juce::juce_events
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
+
+# --- GrooveVault Harmony (chord helper + per-track Link) ---------------------------
+add_subdirectory(harmony)

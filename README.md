@@ -156,3 +156,11 @@ libs/sqlite                  SQLite amalgamation
 
 Every push to `main` builds both plugins on GitHub (Actions > "Build Windows VST3"), runs the unit tests,
 and attaches a **GrooveVault-Windows** zip to the run with both `.vst3` folders, the standalone apps and INSTALL.txt.
+
+## GrooveVault Harmony
+
+A third plugin pair lives in [`harmony/`](harmony/README.md): **GrooveVault Harmony** (a chord window
+that hears every track, suggests chord variations by feel, scales, arpeggios and voicings, and drags
+them out as MIDI) and **GrooveVault Harmony Link** (a silent per-track sender). See
+[harmony/README.md](harmony/README.md) for the Ableton setup.
+
