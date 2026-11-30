@@ -77,6 +77,42 @@ The built-in kit always plays GM, so it sounds right whatever map you pick.
 5. Drag **DRAG CONVERTED** onto a track, or Export.... **Save to library** adds it to your library (Source: User) so it
    works like any other groove.
 
+## Find by pattern (GrooveVault Drums)
+
+The **Find by pattern** tab finds grooves by where the hits are.
+
+1. Click the grid where you want kicks, snares, hats and so on (16th notes, 1 or 2 bars). Drag to paint. Click a drum's name to hear it.
+2. Or fill the grid from a clip:
+   - **Capture from track**: put GrooveVault on the track that holds your drum clip, press Capture, then play Ableton. The first bar (or two) the clip plays lands on the grid.
+   - **Load clip...**, or drop a `.mid` onto the plugin while this tab is open (in Ableton: right-click the clip > Export MIDI Clip).
+   - Set **Clip's notes** to the drum map the clip was written for (GM, or an imported map such as your GetGood kit's), so each note lands on the right row.
+3. Matching grooves list underneath with a match percentage. Rows you leave empty don't count, so a kick-and-snare-only search ignores the hats.
+
+**Half-time / double-time.** With "Also match half-time / double-time" ticked, each groove is also tried stretched to twice its length and squeezed to half. Those results are marked `[Half-time]` or `[Double-time]`, and picking one sets **Feel** to match, so it plays (and drags/exports) the way it matched at your tempo.
+
+The filters at the top (style, type, bars, source) narrow the search too. It searches the loops (up to 8 bars) in 4/4.
+
+## Feel: half-time and double-time any groove
+
+The **Feel** box next to the selected groove plays any groove at **Half-time** (twice as long, every hit twice as far apart) or **Double-time** (half as long). It applies to playback, drag and export. A 1-bar loop at double time is repeated to fill the bar.
+
+## Starting Ableton's timeline from the plugin
+
+Pressing play in Ableton always plays the selected groove in sync. To go the other way (press play in
+GrooveVault and have Ableton's timeline start), Ableton needs a one-time MIDI mapping, because it doesn't
+let VST3 plugins control its transport directly:
+
+1. Install **loopMIDI** (free, by Tobias Erichsen) and create a port (the default "loopMIDI Port" is fine).
+2. In GrooveVault, set **Control DAW play** (footer) to that loopMIDI port. The header button becomes **Play DAW**.
+3. In Ableton: Options > Preferences > Link, Tempo & MIDI. Under MIDI Ports, turn **Remote** on for the loopMIDI *input*.
+4. Press **Ctrl+M** (MIDI Map mode). Click Ableton's **Play** button, then click GrooveVault's **Play DAW**.
+   Click Ableton's **Stop** button, then click GrooveVault's **Stop DAW** (start Ableton playing first so the button says Stop).
+   Press Ctrl+M again to leave MIDI Map mode.
+5. Now Play DAW / Stop DAW start and stop Ableton, and the groove follows the timeline.
+
+GrooveVault sends CC 118 (play) and CC 119 (stop) on MIDI channel 16. In DAWs that let plugins control the
+transport, Play DAW works directly with no setup.
+
 ## Ableton: hearing the groove on your own instrument (MIDI Out)
 
 Ableton can take MIDI from a plugin on another track:

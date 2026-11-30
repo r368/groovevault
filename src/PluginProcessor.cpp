@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "export/MidiExporter.h"
+#include <set>
 
 GrooveVaultProcessor::GrooveVaultProcessor()
     : AudioProcessor (BusesProperties()
@@ -16,6 +17,7 @@ GrooveVaultProcessor::GrooveVaultProcessor()
 GrooveVaultProcessor::~GrooveVaultProcessor()
 {
     stopTimer();
+    transportOut.reset();
 }
 
 void GrooveVaultProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -53,6 +55,10 @@ void GrooveVaultProcessor::updateHostState (gv::TransportInfo& t)
         return;
     }
 
+    hostCanControlTransport.store (ph->canControlTransport());
+    if (const int req = hostTransportRequest.exchange (0); req != 0 && ph->canControlTransport())
+        ph->transportPlay (req == 1);
+
     t.hasHost      = true;
     t.hostPlaying  = pos->getIsPlaying();
     t.bpm          = pos->getBpm().orFallback (hostState.bpm.load());
@@ -83,6 +89,22 @@ void GrooveVaultProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     updateHostState (t);
 
     buffer.clear();
+
+    // Search capture: remember the notes the track plays into us, with their song position.
+    if (captureArmed.load (std::memory_order_relaxed) && t.hasHost && t.hostPlaying)
+    {
+        const double sr = juce::jmax (1.0, hostState.sampleRate.load());
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            if (! m.isNoteOn())
+                continue;
+            const auto w = captureFifo.write (1);
+            if (w.blockSize1 > 0)
+                captureBuffer[(size_t) w.startIndex1] = { t.ppq + meta.samplePosition / sr * t.bpm / 60.0,
+                                                          m.getNoteNumber(), m.getVelocity() };
+        }
+    }
 
     generated.clear();
     player.process (t, n, generated);
@@ -147,6 +169,12 @@ void GrooveVaultProcessor::timerCallback()
 {
     player.collectGarbage();
 
+    if (pendingTransportPort.isNotEmpty())
+    {
+        setTransportPort (pendingTransportPort);   // MIDI devices are opened on the message thread
+        pendingTransportPort.clear();
+    }
+
     if (pendingOutputMap.isNotEmpty())
     {
         setOutputMap (pendingOutputMap);
@@ -169,6 +197,9 @@ void GrooveVaultProcessor::timerCallback()
     if (library.collectIfReady())
         ++libraryGeneration;
 
+    if (grooveSearch.collectIfReady())
+        ++searchGeneration;
+
     if (pendingRestoreId != 0 && library.getState() == gv::LibraryManager::State::Ready)
     {
         selectItem (pendingRestoreId);
@@ -177,11 +208,49 @@ void GrooveVaultProcessor::timerCallback()
     }
 }
 
+void GrooveVaultProcessor::drainCapturedNotes (std::vector<CapturedNote>& out)
+{
+    const auto r = captureFifo.read (captureFifo.getNumReady());
+    for (int i = 0; i < r.blockSize1; ++i) out.push_back (captureBuffer[(size_t) (r.startIndex1 + i)]);
+    for (int i = 0; i < r.blockSize2; ++i) out.push_back (captureBuffer[(size_t) (r.startIndex2 + i)]);
+}
+
+std::unique_ptr<gv::Pattern> GrooveVaultProcessor::loadPatternWithFeel (const gv::LibraryItem& item) const
+{
+    auto p = gv::LibraryManager::loadPattern (item);
+    if (p != nullptr)
+        gv::applyFeel (*p, feel);
+    return p;
+}
+
+void GrooveVaultProcessor::setFeel (gv::Feel f)
+{
+    if (f == feel)
+        return;
+    feel = f;
+    if (selectedItemId != 0 && ! previewingConverted)
+        selectItem (selectedItemId);
+}
+
+void GrooveVaultProcessor::startSearchIndexing()
+{
+    if (grooveSearch.isIndexing() || grooveSearch.hasIndex()
+        || library.getState() != gv::LibraryManager::State::Ready)
+        return;
+
+    std::vector<juce::String> paths;
+    std::set<juce::String> seen;
+    for (auto& it : library.getItems())
+        if (it.bars <= 8.0 && seen.insert (it.path).second)
+            paths.push_back (it.path);
+    grooveSearch.startIndexing (std::move (paths));
+}
+
 void GrooveVaultProcessor::selectItem (juce::int64 itemId)
 {
     if (auto* item = library.findItem (itemId))
     {
-        if (auto pattern = gv::LibraryManager::loadPattern (*item))
+        if (auto pattern = loadPatternWithFeel (*item))
         {
             selectedItemId = itemId;
             previewingConverted = false;
@@ -220,6 +289,49 @@ void GrooveVaultProcessor::previewConvertedClip()
     }
 }
 
+juce::StringArray GrooveVaultProcessor::getMidiOutputNames() const
+{
+    juce::StringArray names;
+    for (auto& d : juce::MidiOutput::getAvailableDevices())
+        names.add (d.name);
+    return names;
+}
+
+bool GrooveVaultProcessor::setTransportPort (const juce::String& deviceName)
+{
+    transportOut.reset();
+    transportPortName.clear();
+    if (deviceName.isEmpty())
+        return true;
+
+    for (auto& d : juce::MidiOutput::getAvailableDevices())
+    {
+        if (d.name == deviceName)
+        {
+            transportOut = juce::MidiOutput::openDevice (d.identifier);
+            if (transportOut != nullptr)
+            {
+                transportPortName = deviceName;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void GrooveVaultProcessor::requestDawPlay (bool play)
+{
+    if (transportOut != nullptr)
+    {
+        // Press-and-release, so Ableton's MIDI-mapped Play/Stop buttons see one clean press.
+        const int cc = play ? dawPlayCC : dawStopCC;
+        transportOut->sendMessageNow (juce::MidiMessage::controllerEvent (dawControlChannel, cc, 127));
+        transportOut->sendMessageNow (juce::MidiMessage::controllerEvent (dawControlChannel, cc, 0));
+        return;
+    }
+    hostTransportRequest.store (play ? 1 : 2);
+}
+
 double GrooveVaultProcessor::getExportBpm() const
 {
     return hostState.hasHost.load() ? hostState.bpm.load() : player.manualBpm.load();
@@ -236,7 +348,11 @@ void GrooveVaultProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("useHostTempo", player.useHostTempo.load(), nullptr);
     state.setProperty ("manualBpm", player.manualBpm.load(), nullptr);
     state.setProperty ("outputMap", outputMapName, nullptr);
+    state.setProperty ("transportPort", transportPortName, nullptr);
     state.setProperty ("convSourceMap", converterSourceMap, nullptr);
+    state.setProperty ("feel", (int) feel, nullptr);
+    state.setProperty ("searchQuery", searchQuery.toString(), nullptr);
+    state.setProperty ("searchHalfDouble", searchHalfDouble, nullptr);
     if (converter.isLoaded() && converter.getSourceFile().existsAsFile())
     {
         state.setProperty ("convClip", converter.getSourceFile().getFullPathName(), nullptr);
@@ -269,7 +385,11 @@ void GrooveVaultProcessor::setStateInformation (const void* data, int sizeInByte
         uiState.copyPropertiesAndChildrenFrom (ui, nullptr);
 
     pendingOutputMap       = state.getProperty ("outputMap", "General MIDI").toString();
+    pendingTransportPort   = state.getProperty ("transportPort").toString();
     converterSourceMap     = state.getProperty ("convSourceMap", "General MIDI").toString();
+    feel                   = (gv::Feel) juce::jlimit (0, 2, (int) state.getProperty ("feel", 0));
+    searchQuery            = gv::GrooveQuery::fromString (state.getProperty ("searchQuery").toString());
+    searchHalfDouble       = (bool) state.getProperty ("searchHalfDouble", true);
     pendingConverterPath   = state.getProperty ("convClip").toString();
     pendingConverterAssign = state.getProperty ("convAssign").toString();
 

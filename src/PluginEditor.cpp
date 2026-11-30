@@ -25,6 +25,12 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     addAndMakeVisible (auditionButton);
     auditionButton.onClick = [this]
     {
+        if (processor.canControlDaw())
+        {
+            // Start/stop the DAW itself; the groove follows its timeline.
+            processor.requestDawPlay (! processor.getHostState().isPlaying.load());
+            return;
+        }
         auto& pl = processor.getPlayer();
         pl.auditioning.store (! pl.auditioning.load());
         updateTransportButtons();
@@ -43,7 +49,7 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     switchInstantToggle.onClick = [this] { processor.getPlayer().switchInstantly.store (switchInstantToggle.getToggleState()); };
 
     // Tabs
-    for (auto* b : { &tabForBpm, &tabLibrary, &tabFavourites, &tabConvert, &tabMostPlayed, &tabHistory, &tabConverted })
+    for (auto* b : { &tabForBpm, &tabLibrary, &tabFavourites, &tabSearch, &tabConvert, &tabMostPlayed, &tabHistory, &tabConverted })
     {
         addAndMakeVisible (b);
         b->setClickingTogglesState (false);
@@ -56,6 +62,9 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     tabConvert.onClick    = [this] { setTab (Tab::Convert); };
     tabConvert.setTooltip ("Remap a MIDI clip from one drum VST's notes to another's");
     tabConvert.setVisible (! GV_MELODIC);
+    tabSearch.onClick     = [this] { setTab (Tab::Search); };
+    tabSearch.setTooltip ("Put kicks and snares on a grid (or capture a clip) and find grooves that match");
+    tabSearch.setVisible (! GV_MELODIC);
     for (auto* b : { &tabMostPlayed, &tabHistory })   { b->setEnabled (false); b->setTooltip ("Coming in Phase 2"); }
     tabConverted.setEnabled (false);
     tabConverted.setTooltip ("Coming in Phase 3 (sample to MIDI)");
@@ -96,6 +105,25 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     outBoth.onClick    = [this] { if (outBoth.getToggleState())    processor.outputMode.store (2); };
     outMidi.setTooltip ("Send the groove as MIDI to another track (see README for Ableton routing).");
 
+    // Footer: DAW transport control
+    addAndMakeVisible (dawLinkLabel);
+    dawLinkLabel.setColour (juce::Label::textColourId, theme::dimText);
+    dawLinkLabel.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (dawLinkBox);
+    dawLinkBox.setTooltip ("Ableton: pick your loopMIDI port, then MIDI-map Ableton's Play/Stop to GrooveVault's Play DAW button (see README).");
+    rebuildDawLinkChoices();
+    dawLinkBox.onChange = [this]
+    {
+        const auto name = dawLinkBox.getSelectedId() > 1 ? dawLinkBox.getText() : juce::String();
+        if (! processor.setTransportPort (name))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open MIDI port",
+                "GrooveVault couldn't open \"" + name + "\". If Ableton has it open as an output too, untick its Track/Remote output.", "OK", this);
+            dawLinkBox.setSelectedId (1, juce::dontSendNotification);
+        }
+        updateTransportButtons();
+    };
+
     // Footer: tempo for the audition clock
     addAndMakeVisible (useHostTempoToggle);
     useHostTempoToggle.setToggleState (processor.getPlayer().useHostTempo.load(), juce::dontSendNotification);
@@ -109,6 +137,19 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     manualBpm.setValue (processor.getPlayer().manualBpm.load(), juce::dontSendNotification);
     manualBpm.setTextValueSuffix (" bpm");
     manualBpm.onValueChange = [this] { processor.getPlayer().manualBpm.store (manualBpm.getValue()); rebuildView(); };
+
+    addAndMakeVisible (feelBox);
+    feelBox.addItem ("Feel: Normal", 1);
+    feelBox.addItem ("Feel: Half-time", 2);
+    feelBox.addItem ("Feel: Double-time", 3);
+    feelBox.setTooltip ("Half-time stretches the groove to twice as long, double-time squeezes it to half. "
+                        "Applies to playback, drag and export.");
+    feelBox.onChange = [this]
+    {
+        processor.setFeel ((gv::Feel) (feelBox.getSelectedId() - 1));
+        repaint (infoArea);
+    };
+    showFeel();
 
     addAndMakeVisible (exportButton);
     exportButton.setTooltip ("Save the selected groove as a .mid file at the current tempo.");
@@ -142,11 +183,15 @@ GrooveVaultEditor::GrooveVaultEditor (GrooveVaultProcessor& p)
     convertPanel->onDragOut = [this] (juce::Component* src) { dragConverted (src); };
     convertPanel->onExport  = [this] { exportConverted(); };
     convertPanel->onSavedToLibrary = [this] (juce::int64) { rebuildFilterChoices(); rebuildView(); };
+
+    searchPanel = std::make_unique<gv::SearchPanel> (processor);
+    addChildComponent (*searchPanel);
+    searchPanel->onQueryChanged = [this] { rebuildView(); };
    #endif
 
     setResizable (true, true);
-    setResizeLimits (900, 600, 2400, 1600);
-    setSize ((int) processor.uiState.getProperty ("w", 1040), (int) processor.uiState.getProperty ("h", 680));
+    setResizeLimits (900, 640, 2400, 1600);
+    setSize ((int) processor.uiState.getProperty ("w", 1040), (int) processor.uiState.getProperty ("h", 720));
 
     updateTransportButtons();
     timerCallback();
@@ -171,6 +216,7 @@ void GrooveVaultEditor::libraryLoaded()
     list.setSelectedId (processor.getSelectedItemId(), true);
     dragButton->setEnabledState (processor.getSelectedItem() != nullptr);
     if (convertPanel != nullptr) { rebuildMapChoices(); convertPanel->refresh(); }
+    if (searchPanel != nullptr) searchPanel->refreshMaps();
     layoutMain();
     repaint();
 }
@@ -268,6 +314,12 @@ void GrooveVaultEditor::rebuildView()
         view.push_back (&it);
     }
 
+    if (currentTab == Tab::Search)
+    {
+        runSearch (view);
+        return;
+    }
+
     if (currentTab == Tab::ForThisBpm)
     {
         const auto* sel = processor.getSelectedItem();
@@ -284,6 +336,42 @@ void GrooveVaultEditor::rebuildView()
     list.setSelectedId (processor.getSelectedItemId(), false);
 }
 
+void GrooveVaultEditor::runSearch (const std::vector<const gv::LibraryItem*>& filtered)
+{
+    auto& gs = processor.getGrooveSearch();
+    if (! gs.hasIndex())
+        processor.startSearchIndexing();
+
+    searchShown.clear();
+    searchFeel.clear();
+    if (! gs.isIndexing())
+    {
+        const auto results = gs.search (processor.searchQuery, filtered, processor.searchHalfDouble, rankingBpm());
+        searchShown.reserve (results.size());
+        for (auto& r : results)
+        {
+            auto copy = *r.item;
+            copy.name = juce::String (juce::roundToInt (r.score * 100.0f)) + "%  "
+                      + (r.feel == gv::Feel::Normal ? juce::String() : "[" + gv::feelName (r.feel) + "]  ") + copy.name;
+            searchShown.push_back (copy);
+            searchFeel[copy.id] = r.feel;
+        }
+        if (searchPanel != nullptr)
+            searchPanel->setResultCount (processor.searchQuery.isEmpty() ? -1 : (int) results.size());
+    }
+
+    std::vector<const gv::LibraryItem*> view;
+    for (auto& it : searchShown) view.push_back (&it);
+    lastRankBpm = rankingBpm();
+    list.setItems (std::move (view));
+    list.setSelectedId (processor.getSelectedItemId(), false);
+}
+
+void GrooveVaultEditor::showFeel()
+{
+    feelBox.setSelectedId ((int) processor.getFeel() + 1, juce::dontSendNotification);
+}
+
 void GrooveVaultEditor::setTab (Tab t)
 {
     currentTab = t;
@@ -291,6 +379,7 @@ void GrooveVaultEditor::setTab (Tab t)
     tabLibrary.setToggleState (t == Tab::Library, juce::dontSendNotification);
     tabFavourites.setToggleState (t == Tab::Favourites, juce::dontSendNotification);
     tabConvert.setToggleState (t == Tab::Convert, juce::dontSendNotification);
+    tabSearch.setToggleState (t == Tab::Search, juce::dontSendNotification);
     layoutMain();
     if (t != Tab::Convert) rebuildView();
     saveUiState();
@@ -326,7 +415,8 @@ void GrooveVaultEditor::restoreUiState()
     pick (sourceBox, ui.getProperty ("source").toString());
     barsBox.setSelectedId (juce::jlimit (1, 6, (int) ui.getProperty ("bars", 1)), juce::dontSendNotification);
 
-    currentTab = (Tab) juce::jlimit (0, GV_MELODIC ? 2 : 3, (int) ui.getProperty ("tab", 0));
+    currentTab = (Tab) juce::jlimit (0, GV_MELODIC ? 2 : 4, (int) ui.getProperty ("tab", 0));
+    tabSearch.setToggleState (currentTab == Tab::Search, juce::dontSendNotification);
     tabConvert.setToggleState (currentTab == Tab::Convert, juce::dontSendNotification);
     tabForBpm.setToggleState (currentTab == Tab::ForThisBpm, juce::dontSendNotification);
     tabLibrary.setToggleState (currentTab == Tab::Library, juce::dontSendNotification);
@@ -336,6 +426,13 @@ void GrooveVaultEditor::restoreUiState()
 // ------------------------------------------------------------- interactions
 void GrooveVaultEditor::selectFromUi (const gv::LibraryItem& item)
 {
+    // A pattern-search result plays at the feel it matched at (half-time, double-time).
+    if (currentTab == Tab::Search)
+        if (auto f = searchFeel.find (item.id); f != searchFeel.end() && f->second != processor.getFeel())
+        {
+            processor.setFeel (f->second);
+            showFeel();
+        }
     processor.selectItem (item.id);
     dragButton->setEnabledState (true);
     repaint (infoArea);
@@ -359,13 +456,13 @@ void GrooveVaultEditor::playFromUi (const gv::LibraryItem& item)
 void GrooveVaultEditor::toggleFavourite (const gv::LibraryItem& item)
 {
     processor.getLibrary().setFavourite (item.id, ! item.favourite);
-    if (currentTab == Tab::Favourites) rebuildView();
+    if (currentTab == Tab::Favourites || currentTab == Tab::Search) rebuildView();
     else list.refreshRows();
 }
 
 juce::File GrooveVaultEditor::renderToTemp (const gv::LibraryItem& item)
 {
-    auto pattern = gv::LibraryManager::loadPattern (item);
+    auto pattern = processor.loadPatternWithFeel (item);
     if (pattern == nullptr)
         return {};
 
@@ -418,7 +515,7 @@ void GrooveVaultEditor::exportSelected()
         const auto table = processor.getOutputTable();
         const auto* remap = &table;
        #endif
-        if (auto pattern = gv::LibraryManager::loadPattern (*it))
+        if (auto pattern = processor.loadPatternWithFeel (*it))
             if (gv::MidiExporter::writeToFile (*pattern, exportBpm, it->name, target, remap))
                 processor.getLibrary().notePlayed (itemId);
     });
@@ -447,7 +544,14 @@ void GrooveVaultEditor::updateTransportButtons()
     const bool hostPlay = processor.getHostState().isPlaying.load();
     auto& pl = processor.getPlayer();
 
-    if (hostPlay)
+    if (processor.canControlDaw())
+    {
+        auditionButton.setEnabled (true);
+        auditionButton.setButtonText (hostPlay ? "Stop DAW" : "Play DAW");
+        auditionButton.setToggleState (hostPlay, juce::dontSendNotification);
+        auditionButton.setTooltip ("Starts and stops the DAW's timeline; the groove plays along in sync.");
+    }
+    else if (hostPlay)
     {
         auditionButton.setButtonText (pl.followHost.load() ? "Playing with DAW" : "DAW playing");
         auditionButton.setEnabled (false);
@@ -476,6 +580,12 @@ void GrooveVaultEditor::timerCallback()
         repaint (listArea);
     }
 
+    if (processor.searchGeneration.load() != seenSearchGeneration)
+    {
+        seenSearchGeneration = processor.searchGeneration.load();
+        if (currentTab == Tab::Search) rebuildView();
+    }
+
     const auto& hs = processor.getHostState();
     const bool   newHasHost = hs.hasHost.load();
     const bool   newPlaying = hs.isPlaying.load();
@@ -502,9 +612,21 @@ void GrooveVaultEditor::timerCallback()
         if (playChanged) updateTransportButtons();
     }
 
+    {
+        const auto shownPort = dawLinkBox.getSelectedId() > 1 ? dawLinkBox.getText() : juce::String();
+        if (shownPort != processor.getTransportPortName())
+            rebuildDawLinkChoices();
+    }
+
+    if (processor.canControlDaw() != dawControlShown)
+    {
+        dawControlShown = processor.canControlDaw();
+        updateTransportButtons();
+    }
+
     // Keep the audition button honest (the processor can stop it when the DAW starts).
     const bool auditioning = processor.getPlayer().auditioning.load();
-    if (! isPlaying && auditionButton.getToggleState() != auditioning)
+    if (! isPlaying && ! dawControlShown && auditionButton.getToggleState() != auditioning)
         updateTransportButtons();
 
     // Re-rank "For this BPM" when the tempo moves.
@@ -603,7 +725,7 @@ void GrooveVaultEditor::paint (juce::Graphics& g)
     }
 
     // Selected groove info + loop position
-    auto info = infoArea.reduced (12, 6);
+    auto info = infoArea.reduced (12, 6).withTrimmedRight (160);
     if (const auto* item = processor.getSelectedItem())
     {
         g.setColour (theme::text);
@@ -613,7 +735,8 @@ void GrooveVaultEditor::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (12.5f));
         g.drawText (juce::String (juce::roundToInt (item->bpm)) + " BPM original  |  " + item->timeSigText() + "  |  "
                         + juce::String (juce::roundToInt (item->bars)) + " bars  |  " + prettyStyle (item->style) + " "
-                        + item->kind + "  |  " + item->source + " (" + item->licence + ")",
+                        + item->kind + "  |  " + item->source + " (" + item->licence + ")"
+                        + (processor.getFeel() != gv::Feel::Normal ? "  |  playing " + gv::feelName (processor.getFeel()).toLowerCase() : juce::String()),
                     info.removeFromTop (18), juce::Justification::centredLeft, true);
 
         auto pos = info.removeFromTop (12).withTrimmedTop (4);
@@ -674,13 +797,16 @@ void GrooveVaultEditor::resized()
         mapBox.setBounds (row1.reduced (0, 3));
 
         useHostTempoToggle.setBounds (row2.removeFromLeft (120));
-        manualBpm.setBounds (row2.removeFromLeft (juce::jmin (240, row2.getWidth())));
+        manualBpm.setBounds (row2.removeFromLeft (juce::jmin (200, row2.getWidth())));
+        row2.removeFromLeft (8);
+        dawLinkLabel.setBounds (row2.removeFromLeft (juce::jmin (112, row2.getWidth())));
+        dawLinkBox.setBounds (row2.reduced (0, 3));
     }
 
     sideArea = area.removeFromLeft (170).reduced (8, 8);
     {
         auto s = sideArea.reduced (8, 8);
-        for (auto* b : { &tabForBpm, &tabLibrary, &tabFavourites, &tabConvert, &tabMostPlayed, &tabHistory, &tabConverted })
+        for (auto* b : { &tabForBpm, &tabLibrary, &tabFavourites, &tabSearch, &tabConvert, &tabMostPlayed, &tabHistory, &tabConverted })
         {
             if (! b->isVisible()) continue;
             b->setBounds (s.removeFromTop (32));
@@ -720,10 +846,34 @@ void GrooveVaultEditor::layoutMain()
         }
     }
     main.removeFromTop (6);
+    if (searchPanel != nullptr)
+    {
+        searchPanel->setVisible (currentTab == Tab::Search);
+        if (currentTab == Tab::Search)
+        {
+            const int h = juce::jlimit (190, gv::SearchPanel::preferredHeight, (int) (main.getHeight() * 0.5));
+            searchPanel->setBounds (main.removeFromTop (h));
+            main.removeFromTop (6);
+        }
+    }
     infoArea = main.removeFromBottom (62);
+    feelBox.setVisible (! convert);
+    feelBox.setBounds (infoArea.withTrimmedRight (12).removeFromRight (150).withSizeKeepingCentre (150, 28));
     main.removeFromBottom (6);
     listArea = main;
     list.setBounds (listArea);
+}
+
+void GrooveVaultEditor::rebuildDawLinkChoices()
+{
+    dawLinkBox.clear (juce::dontSendNotification);
+    dawLinkBox.addItem ("Off (plugin's own clock)", 1);
+    int id = 2;
+    for (auto& n : processor.getMidiOutputNames())
+        dawLinkBox.addItem (n, id++);
+    const auto current = processor.getTransportPortName();
+    if (current.isEmpty()) dawLinkBox.setSelectedId (1, juce::dontSendNotification);
+    else dawLinkBox.setText (current, juce::dontSendNotification);
 }
 
 // ------------------------------------------------------------- drum maps
@@ -905,6 +1055,11 @@ void GrooveVaultEditor::filesDropped (const juce::StringArray& files, int, int)
     for (auto& f : files)
     {
         const juce::File file (f);
+        if (file.hasFileExtension ("mid;midi") && currentTab == Tab::Search && searchPanel != nullptr)
+        {
+            searchPanel->loadClip (file);
+            return;
+        }
         if (file.hasFileExtension ("mid;midi"))
         {
             setTab (Tab::Convert);

@@ -8,6 +8,8 @@
 #include "ui/DragButton.h"
 #include "ui/ConvertPanel.h"
 #include "ui/MapEditor.h"
+#include "ui/SearchPanel.h"
+#include <map>
 
 class GrooveVaultEditor final : public juce::AudioProcessorEditor,
                                 public juce::DragAndDropContainer,
@@ -25,7 +27,7 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
-    enum class Tab { ForThisBpm, Library, Favourites, Convert };
+    enum class Tab { ForThisBpm, Library, Favourites, Convert, Search };
 
 
     void timerCallback() override;
@@ -67,7 +69,7 @@ private:
     // Tabs
     juce::TextButton tabForBpm { "For this BPM" }, tabLibrary { "Library" }, tabFavourites { "Favourites" },
                      tabMostPlayed { "Most Played" }, tabHistory { "History" }, tabConverted { "Converted" },
-                     tabConvert { "Convert MIDI" };
+                     tabConvert { "Convert MIDI" }, tabSearch { "Find by pattern" };
     Tab currentTab = Tab::ForThisBpm;
 
     // Filters
@@ -84,8 +86,18 @@ private:
     juce::Label mapLabel { {}, "Drum map" };
     juce::ComboBox mapBox;
     juce::TextButton mapsButton { "Maps..." };
+    juce::ComboBox feelBox;
+    void showFeel();
+    juce::Label dawLinkLabel { {}, "Control DAW play" };
+    juce::ComboBox dawLinkBox;
+    void rebuildDawLinkChoices();
     std::unique_ptr<gv::ConvertPanel> convertPanel;
     std::unique_ptr<gv::MapEditor> mapEditor;
+    std::unique_ptr<gv::SearchPanel> searchPanel;
+    std::vector<gv::LibraryItem> searchShown;            // result rows (copies with the match in the name)
+    std::map<juce::int64, gv::Feel> searchFeel;          // item id -> feel it matched at
+    int seenSearchGeneration = -1;
+    void runSearch (const std::vector<const gv::LibraryItem*>& filtered);
     std::unique_ptr<gv::DragButton> dragButton;
     std::unique_ptr<juce::FileChooser> chooser;
 
@@ -96,6 +108,7 @@ private:
     double beatInBar = 1.0, loopPos = 0.0;
     int    seenLibraryGeneration = -1;
     bool   restoring = false;
+    bool   dawControlShown = false;
 
     juce::Rectangle<int> headerArea, sideArea, filterArea, listArea, infoArea, footerArea, mainArea;
 
