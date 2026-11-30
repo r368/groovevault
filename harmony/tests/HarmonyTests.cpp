@@ -8,6 +8,7 @@
 #include "../src/theory/ChordTracker.h"
 #include "../src/bus/HarmonyBus.h"
 #include "../src/ClipWriter.h"
+#include "../src/theory/Guide.h"
 #include <iostream>
 #include <set>
 
@@ -445,6 +446,163 @@ public:
     }
 };
 
+
+class GuideTests final : public juce::UnitTest
+{
+public:
+    GuideTests() : juce::UnitTest ("Guide", "Harmony") {}
+
+    static bool contains (const std::vector<Suggestion>& s, const std::string& name, size_t topN)
+    {
+        for (size_t i = 0; i < std::min (topN, s.size()); ++i)
+            if (s[i].chord.name (false) == name || s[i].chord.name (true) == name) return true;
+        return false;
+    }
+
+    static std::string dump (const std::vector<Suggestion>& s)
+    {
+        std::string r;
+        for (auto& x : s) r += x.chord.name (true) + "(" + x.roman + ") ";
+        return r;
+    }
+
+    void runTest() override
+    {
+        const Key C { 0, false }, Am { 9, true };
+        beginTest ("Roman numerals");
+        expectEquals (juce::String (romanNumeral (chord ("Bb"), C)), juce::String ("bVII"));
+        expectEquals (juce::String (romanNumeral (chord ("Am7"), C)), juce::String ("vi7"));
+        expectEquals (juce::String (romanNumeral (chord ("G7"), C)), juce::String ("V7"));
+        expectEquals (juce::String (romanNumeral (chord ("E7"), C)), juce::String ("V7/vi"));
+        expectEquals (juce::String (romanNumeral (chord ("Fm"), C)), juce::String ("iv"));
+        expectEquals (juce::String (romanNumeral (chord ("Bdim"), C)), juce::String::fromUTF8 ("vii°"));
+        expectEquals (juce::String (romanNumeral (chord ("C"), Am)), juce::String ("III"));
+        expectEquals (juce::String (romanNumeral (chord ("E7"), Am)), juce::String ("V7"));
+        expectEquals (juce::String (Am.name()), juce::String ("A minor"));
+
+        beginTest ("Function and tension");
+        expect (functionOf (chord ("G7"), C) == Function::Dominant);
+        expect (functionOf (chord ("F"), C) == Function::Predominant);
+        expect (functionOf (chord ("Am"), C) == Function::Tonic);
+        expect (tensionOf (chord ("C"), C) < tensionOf (chord ("F"), C));
+        expect (tensionOf (chord ("F"), C) < tensionOf (chord ("G7"), C));
+        expect (tensionOf (chord ("G7"), C) < tensionOf (chord ("G7(b9)"), C));
+        expect (brightnessOf (chord ("D"), C) > brightnessOf (chord ("Fm"), C));
+
+        beginTest ("Voice leading");
+        expectEquals (sharedNotes (chord ("C"), chord ("Am")), 2);
+        expectEquals (sharedNotes (chord ("C"), chord ("Em")), 2);
+        expectEquals (voiceMotion (chord ("C"), chord ("Am")), 2);
+
+        beginTest ("Suggestions follow the direction");
+        GuideOptions o; o.sevenths = false;
+        o.direction = Direction::Home;
+        auto home = suggestNext (chord ("G7"), C, o);
+        logMessage ("Home after G7: " + dump (home));
+        expectEquals (juce::String (home.front().chord.name (false)), juce::String ("C"));
+
+        o.direction = Direction::Natural;
+        auto nat = suggestNext (chord ("F"), C, o);
+        logMessage ("Natural after F: " + dump (nat));
+        expect (contains (nat, "C", 4) && contains (nat, "G7", 4));
+        for (auto& s : nat) expect (! s.why.empty());
+
+        o.direction = Direction::Tension;
+        auto ten = suggestNext (chord ("C"), C, o);
+        logMessage ("Tension after C: " + dump (ten));
+        expect (ten.front().tension > 0.5);
+
+        o.direction = Direction::Darker;
+        auto dark = suggestNext (chord ("C"), C, o);
+        logMessage ("Darker after C: " + dump (dark));
+        expect (dark.front().chord.el.hasMinorThird() || dark.front().kind == "Borrowed");
+
+        o.direction = Direction::Lift;
+        auto lift = suggestNext (chord ("Am"), C, o);
+        logMessage ("Lift after Am: " + dump (lift));
+        expect (lift.front().chord.el.triad == Triad::Major);
+
+        o.direction = Direction::Smooth;
+        auto sm = suggestNext (chord ("C"), C, o);
+        logMessage ("Smooth after C: " + dump (sm));
+        expect (sm.front().shared >= 2);
+
+        o.direction = Direction::Surprise;
+        auto sur = suggestNext (chord ("C"), C, o);
+        logMessage ("Surprise after C: " + dump (sur));
+        expect (sur.front().kind != "In key");
+
+        o.allowColour = false; o.direction = Direction::Natural;
+        for (auto& s : suggestNext (chord ("C"), C, o)) expectEquals (juce::String (s.kind), juce::String ("In key"));
+
+        o.allowColour = true; o.direction = Direction::Natural;
+        auto minor = suggestNext (chord ("E7"), Am, o);
+        logMessage ("Natural after E7 in A minor: " + dump (minor));
+        expectEquals (juce::String (minor.front().chord.name (false)), juce::String ("Am"));
+
+        beginTest ("Smooth voice leading");
+        {
+            auto motion = [] (const std::vector<int>& a, const std::vector<int>& b)
+            {
+                int t = 0;
+                for (size_t i = 1; i < b.size(); ++i)
+                {
+                    int best = 127;
+                    for (size_t j = 1; j < a.size(); ++j) best = std::min (best, std::abs (b[i] - a[j]));
+                    t += best;
+                }
+                return t;
+            };
+            int plain = 0, led = 0;
+            std::vector<int> prevPlain, prevLed;
+            for (auto* cname : { "C", "Am", "F", "G", "Em7", "Fmaj7", "Dm7", "G7", "C" })
+            {
+                const auto p = voiceChord (chord (cname), Instrument::Keys, Spread::Close, 0).notes;
+                const auto l = voiceLed (chord (cname), Instrument::Keys, Spread::Close, 0, prevLed).notes;
+                if (! prevPlain.empty()) { plain += motion (prevPlain, p); led += motion (prevLed, l); }
+                // Same notes, just arranged differently.
+                PcMask a = 0, b = 0;
+                for (int n : p) a |= (PcMask) (1u << (n % 12));
+                for (int n : l) b |= (PcMask) (1u << (n % 12));
+                expect (a == b);
+                expect (l.front() == p.front());   // bass unchanged
+                juce::String row (cname); row << ": plain";
+                for (int n : p) row << " " << n;
+                row << " | led";
+                for (int n : l) row << " " << n;
+                logMessage (row);
+                prevPlain = p; prevLed = l;
+            }
+            logMessage ("Right-hand motion plain " + juce::String (plain) + " vs voice-led " + juce::String (led));
+            expect (led <= plain);
+        }
+
+        beginTest ("Key from the chords played");
+        {
+            std::array<double, 12> none {};
+            auto keyOf = [&] (std::initializer_list<const char*> names)
+            {
+                std::vector<Chord> v;
+                for (auto* n : names) v.push_back (chord (n));
+                const auto g = guessKeyFromChords (v, none);
+                return Key { g.keyPc, g.minor }.name();
+            };
+            // A long Cmaj9 has B and D in it (G major's notes) - the cadence G7 -> C still says C major.
+            expectEquals (juce::String (keyOf ({ "C", "Am", "Fmaj9", "G7", "Cmaj9", "Am9" })), juce::String ("C major"));
+            expectEquals (juce::String (keyOf ({ "Am", "F", "C", "G" })), juce::String ("C major"));   // vi-IV-I-V is still C
+            expectEquals (juce::String (keyOf ({ "Am", "Dm", "E7", "Am" })), juce::String ("A minor"));
+            expectEquals (juce::String (keyOf ({ "G", "D", "Em", "C" })), juce::String ("G major"));
+            expectEquals (juce::String (keyOf ({ "Bb", "Eb", "F7", "Bb" })), juce::String ("Bb major"));
+        }
+
+        beginTest ("Key from guess");
+        KeyGuess g; g.valid = true; g.keyPc = 7; g.confidence = 0.8;
+        expect (keyFromGuess (g, chord ("C")) == Key { 7, false });
+        g.confidence = 0.1;
+        expect (keyFromGuess (g, chord ("Dm")) == Key { 2, true });
+    }
+};
+
 static DetectionTests detectionTests;
 static NamingTests namingTests;
 static FeelTests feelTests;
@@ -453,6 +611,7 @@ static PatternTests patternTests;
 static ClipTests clipTests;
 static BusTests busTests;
 static TrackerTests trackerTests;
+static GuideTests guideTests;
 
 int main()
 {

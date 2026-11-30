@@ -27,6 +27,11 @@ namespace hm
     // octaveShift moves the result by whole octaves.
     Voicing voiceChord (const Chord& c, Instrument inst, Spread spread = Spread::Close, int octaveShift = 0);
 
+    // Same as voiceChord, but for Keys and Pad the right hand picks the inversion that moves least
+    // from the previous chord's notes (smooth voice leading: common notes stay, others step).
+    // Guitar, bass and Wide voicings, or an empty previous, fall back to voiceChord.
+    Voicing voiceLed (const Chord& c, Instrument inst, Spread spread, int octaveShift, const std::vector<int>& previous);
+
     // For the bass: the root (or slash bass) placed in bass range.
     int bassNoteFor (const Chord& c, int octaveShift = 0);
 

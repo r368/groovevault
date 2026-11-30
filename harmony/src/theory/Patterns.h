@@ -24,6 +24,7 @@ namespace hm
         double lengthBeats = 4.0;    // how long this chord lasts
         double beatsPerBar = 4.0;
         Chord next;                  // the chord after this one (walking bass approach notes); may be invalid
+        std::vector<int> previous;   // the previous chord's voicing, for smooth voice leading (may be empty)
     };
 
     struct PatternDef

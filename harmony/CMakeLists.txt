@@ -6,7 +6,8 @@ set(HM_THEORY_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/theory/Feels.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/theory/Voicer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/theory/Patterns.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/theory/ChordTracker.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/theory/ChordTracker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/theory/Guide.cpp)
 
 set(HM_CORE_SOURCES
     ${HM_THEORY_SOURCES}

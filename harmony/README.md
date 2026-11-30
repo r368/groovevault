@@ -38,53 +38,76 @@ Clips, your keyboard, and arpeggiators before the rack are all heard.
 
 ## The window
 
-**Top:** the chord everything makes together, live (for example `Cmaj9`), its notes with their
-role in the chord (`C R  E 3  G 5  B 7  D 9`), any notes that clash, and which feels it already
-has. **Hold** freezes a chord so you can explore it while the song keeps going.
+The layout follows the shared Red Media design (graphite with Harmony's violet), and is built
+so the thing you need most is the biggest thing on screen:
 
-**Left, Everything playing:** a keyboard lit in each track's colour, then one row per track
-with its notes and what each note is in the chord (the bass playing the root, the guitar adding
-the 9th...). **Also reads as** lists other names for the same notes (click one to explore it
-that way). **Song key** is a running guess from everything you've played.
+**Hearing now** - the chord everything makes together (for example `Am7`), what it is in the
+song key (`vi of C major - rest`), and its notes with their role (`A R  C b3  E 5  G b7`).
+Notes that clash and the chord's feels show underneath. **Hold** (top right) freezes it.
+
+**Song key** - detected from everything you have played, with a confidence meter. Click it to
+set the key yourself or lock the one it found. Every roman numeral and suggestion uses this key.
+
+**Progression** - the chords so far as chips with their roman numerals (`C I`, `Am7 vi`,
+`F IV`...). Click one to hold it, drag one out as MIDI. The dashed slot at the end shows the
+chord you picked to come next.
 
 **Tabs:**
 
-* **Feels** - Happy, Dreamy, Sad, Dark, Bluesy, Jazzy, Open, Epic, Neo-Soul, Cinematic.
-  Each shows chords on *your* chord's root that create that feel, with one line on why
-  (`Cmaj7(#11)` - "Lydian float, the classic film sound"). Click to hear, drag to a track.
-* **Build a feel** - pick a feel, then choose the elements yourself: the 3rd (major, minor,
-  sus2, sus4, diminished, augmented, power), the 7th, 9th, 11th, 13th, and which note is in
-  the bass. The elements that make the chosen feel are outlined, and every element tells you
-  what it does. The chord name and notes update as you click.
-* **Scale / key** - the chord's **own key** (not necessarily your song's key: `G7` gives
-  G Mixolydian, `Cm7` gives C natural minor, then Dorian, pentatonics...), every scale that fits,
-  and which keys the chord lives in with its roman numeral. Click to hear a run, drag it out.
-* **Arpeggios** - patterns for the instrument you pick in the bottom bar:
-  * Bass: whole notes, root quarters, root 8ths, root-5th, root-5th-octave, octave pump,
-    chord tones up, walking (with a chromatic approach into the next chord), funk 16ths,
-    pedal 16ths, half-time ballad.
-  * Guitar: one strum, pop strum D-D-U-U-D-U, arp up, arp up-down, broken ballad, Travis
-    pick, ambient 16ths, palm-muted power 8ths, funk chops.
-  * Keys: block, pulse 8ths, broken ballad, Alberti, offbeat stabs, gospel rhythm.
-  The roll at the top previews the pattern on the selected chord.
-* **History** - every chord change in order with how long it lasted. Click one to hold it.
-  **Drag progression** turns the last 4/8/16/all chords into one MIDI clip using the current
-  instrument and rhythm (lengths as played, or 1/2/half bar each).
+* **Next** - what could come next, steered by a direction you choose:
+  * *Natural* - the moves songs make most often from here.
+  * *Go home* - release the tension and land on the home chord.
+  * *Build tension* - pull away and make the listener lean in.
+  * *Lift* - brighter, more open, more hopeful.
+  * *Darker* - moodier, often borrowed from the minor key.
+  * *Smooth* - chords that share the most notes, so the parts barely move.
+  * *Surprise* - colour from outside the key that still connects.
 
-**Bottom bar:** the selected chord, a guitar chord box when a guitar is chosen, and the
-settings every drag uses:
+  Each card shows the chord, its roman numeral, one plain reason ("Points at Am: a strong push
+  into it next", "Borrowed from the minor key: bittersweet and emotional"), and a tension meter.
+  Click a card to hear the move from your chord to it, drag it onto a track. **Outside the key**
+  turns borrowed chords, secondary dominants and other colour on or off; **7th chords** swaps
+  triads for 7ths.
+* **Feels** - Happy, Dreamy, Sad, Dark, Bluesy, Jazzy, Open, Epic, Neo-Soul, Cinematic, each
+  with chords on *your* chord's root and a line on why.
+* **Build** - pick a feel, then choose the elements yourself: the 3rd, 7th, 9th, 11th, 13th and
+  the bass note. The elements that make the feel are outlined.
+* **Scales** - the chord's **own key** (not necessarily the song's: `G7` gives G Mixolydian),
+  every scale that fits, and which keys the chord lives in.
+* **Patterns** - arpeggios, strums and bass lines for the instrument you pick (walking bass,
+  Travis pick, Alberti, funk chops...), previewed on a mini piano roll.
+* **Tracks** - every linked track with its notes and what each note is in the chord, plus other
+  names for the same notes ("Also reads as").
 
-* **Instrument** - Keys, Electric Guitar, Acoustic Guitar, Bass, Pad/Strings. Guitar voicings
-  are real 6-string shapes (playable, max 4-fret stretch, correct bass note, open chords on
-  acoustic). Bass gives the bass note in bass-guitar range. Keys give a left-hand bass plus a
-  right-hand chord around middle C. Pad spreads over three octaves.
-* **Voicing** (keys/pad) - Close, Open (drop-2), Wide.
-* **Octave**, **Length** (1, 2, 4, 8 bars), **Rhythm / arpeggio**.
-* **Play / Stop** - hear it on the built-in sound. Previews also go out as MIDI, so you can route
-  the Harmony track to any instrument (MIDI From: Harmony track) and hear it there.
-* **DRAG MIDI** - drag onto any track. Every card and pattern can also be dragged directly.
+**Keyboard** (bottom) - every note playing, in each track's colour. Violet rings show where the
+selected chord would be played.
+
+**Right column** - the selected chord and how it comes out when you drag it:
+
+* **Instrument** (Keys, Electric Guitar, Acoustic Guitar, Bass, Pad/Strings), **Voicing**,
+  **Octave**, **Length**, **Rhythm**. Guitar shows a chord box with a real, playable grip.
+* **Play / Stop**, **Built-in sound** (previews also go out as MIDI).
+* **Drag chord** - drag onto any track.
+* **Progression clip** - how many chords and how long each (as played, 1 bar, 2 bars, half bar),
+  **Play**, and **Drag progression**: the progression as one clip, with your "next" pick on the
+  end. Keys and pads are *voice-led*: each chord picks the inversion closest to the one before,
+  so shared notes stay put and the rest move by step, the way a player would.
 
 Note names follow Ableton (middle C = C3).
+
+## The theory behind "Next"
+
+* **Chord function** - every chord in a key is *rest* (I, iii, vi), *moving* (ii, IV) or
+  *pull home* (V, vii). Music mostly flows rest, moving, pull home, rest.
+* **How common a move is** - a built-in table of how often pop songs move between chords
+  (IV goes to I or V, vi goes to IV...).
+* **Voice leading** - chords a third apart share two notes, so they sound smooth together;
+  the guide counts shared notes and how far the others move.
+* **Tension** - from the function, notes outside the key, tritones and b9s.
+* **Brightness** - where the chord's notes sit on the circle of fifths compared with the key.
+* **Colour from outside the key** - borrowed chords (iv, bVI, bVII in a major key), secondary
+  dominants (E7 pointing at Am), the tritone sub (Db7 sliding to C), chromatic mediants and the
+  one-note-moves (C to Cm, C to Em).
 
 ## Building
 
@@ -92,6 +115,6 @@ Same as the rest of GrooveVault: `build_windows.bat`, or push to GitHub and down
 `GrooveVault-Harmony-Windows` artifact from the Actions run. Unit tests:
 `build\harmony\HarmonyTests_artefacts\Release\HarmonyTests.exe`.
 
-Code: `harmony/src/theory` (chord detection, naming, feels, scales, voicings, patterns; plain
-C++), `harmony/src/bus` (the shared-memory link), `HarmonyProcessor` / `HarmonyEditor`
+Code: `harmony/src/theory` (chord detection, naming, feels, scales, voicings, patterns,
+`Guide` for "what comes next"; plain C++), `harmony/src/bus` (the shared-memory link), `HarmonyProcessor` / `HarmonyEditor`
 (both plugins, `HM_LINK` picks which one).

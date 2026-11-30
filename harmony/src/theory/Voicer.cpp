@@ -281,6 +281,75 @@ namespace hm
         return v;
     }
 
+    Voicing voiceLed (const Chord& c, Instrument inst, Spread spread, int octaveShift, const std::vector<int>& previous)
+    {
+        Voicing base = voiceChord (c, inst, spread, octaveShift);
+        const bool keysLike = inst == Instrument::Keys || inst == Instrument::Pad;
+        if (! keysLike || spread == Spread::Wide || previous.size() < 2 || base.notes.size() < 3) return base;
+
+        // Right hand = everything above the bass note, on both sides.
+        const int bassNote = base.notes.front();
+        std::vector<int> prevRight (previous.begin() + 1, previous.end());
+        std::vector<int> pcs;
+        for (size_t i = 1; i < base.notes.size(); ++i) pcs.push_back (wrapPc (base.notes[i]));
+        const int lowLimit = std::max (bassNote + 3, (inst == Instrument::Pad ? 50 : 52) + 12 * octaveShift);
+        const int highLimit = (inst == Instrument::Pad ? 86 : 81) + 12 * octaveShift;
+        const double prevCentre = [&] { double s = 0; for (int n : prevRight) s += n; return s / (double) prevRight.size(); }();
+
+        auto cost = [&] (const std::vector<int>& cand)
+        {
+            // Each new note to its nearest previous note, plus a pull towards the same register.
+            double total = 0.0;
+            for (int n : cand)
+            {
+                int best = 127;
+                for (int q : prevRight) best = std::min (best, std::abs (n - q));
+                total += best;
+            }
+            double centre = 0; for (int n : cand) centre += n;
+            centre /= (double) cand.size();
+            return total + 0.5 * std::abs (centre - prevCentre);
+        };
+
+        std::vector<int> best = std::vector<int> (base.notes.begin() + 1, base.notes.end());
+        double bestCost = cost (best);
+        for (size_t start = 0; start < pcs.size(); ++start)
+            for (int lowest = lowLimit; lowest < lowLimit + 12; ++lowest)
+            {
+                if (wrapPc (lowest) != pcs[start]) continue;
+                // Close position from this note upwards.
+                std::vector<int> cand { lowest };
+                for (size_t k = 1; k < pcs.size(); ++k)
+                {
+                    const int pc = pcs[(start + k) % pcs.size()];
+                    int n = cand.back() + 1;
+                    while (wrapPc (n) != pc) ++n;
+                    cand.push_back (n);
+                }
+                if (spread == Spread::Open && cand.size() >= 3)
+                {
+                    cand[cand.size() - 2] -= 12;
+                    if (cand[cand.size() - 2] <= bassNote) cand[cand.size() - 2] += 12;
+                    std::sort (cand.begin(), cand.end());
+                }
+                if (cand.back() > highLimit || cand.front() <= bassNote) continue;
+                // Try it an octave lower too if that keeps it above the bass.
+                for (int shift : { 0, -12 })
+                {
+                    std::vector<int> c2 = cand;
+                    for (auto& n : c2) n += shift;
+                    if (c2.front() < lowLimit) continue;
+                    if (const double k = cost (c2); k < bestCost - 1e-9) { bestCost = k; best = c2; }
+                }
+            }
+
+        base.notes.assign (1, bassNote);
+        base.notes.insert (base.notes.end(), best.begin(), best.end());
+        std::sort (base.notes.begin(), base.notes.end());
+        base.notes.erase (std::unique (base.notes.begin(), base.notes.end()), base.notes.end());
+        return base;
+    }
+
     std::vector<int> scaleRun (const std::vector<int>& pcs, int rootPc, Instrument inst, int octaveShift)
     {
         std::vector<int> out;

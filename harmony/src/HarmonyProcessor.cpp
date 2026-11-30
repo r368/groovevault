@@ -361,6 +361,12 @@ namespace hm
         x.setAttribute ("includeThisTrack", s.includeThisTrack);
         x.setAttribute ("previewSynth", s.previewSynth);
         x.setAttribute ("previewMidiOut", s.previewMidiOut);
+        x.setAttribute ("keyMode", s.keyMode);
+        x.setAttribute ("direction", s.direction);
+        x.setAttribute ("guideColour", s.guideColour);
+        x.setAttribute ("guideSevenths", s.guideSevenths);
+        x.setAttribute ("progRange", s.progRange);
+        x.setAttribute ("progLength", s.progLength);
         Chord built; built.valid = true; built.el = s.built;
         chordToXml (x, "Built", built);
         chordToXml (x, "Pinned", pinned);
@@ -399,6 +405,12 @@ namespace hm
         s.includeThisTrack = x->getBoolAttribute ("includeThisTrack", s.includeThisTrack);
         s.previewSynth = x->getBoolAttribute ("previewSynth", s.previewSynth);
         s.previewMidiOut = x->getBoolAttribute ("previewMidiOut", s.previewMidiOut);
+        s.keyMode = juce::jlimit (-1, 23, x->getIntAttribute ("keyMode", s.keyMode));
+        s.direction = juce::jlimit (0, (int) Direction::Count - 1, x->getIntAttribute ("direction", s.direction));
+        s.guideColour = x->getBoolAttribute ("guideColour", s.guideColour);
+        s.guideSevenths = x->getBoolAttribute ("guideSevenths", s.guideSevenths);
+        s.progRange = juce::jlimit (0, 64, x->getIntAttribute ("progRange", s.progRange));
+        s.progLength = juce::jlimit (1, 4, x->getIntAttribute ("progLength", s.progLength));
         s.built = chordFromXml (x->getChildByName ("Built")).el;
         pinned = chordFromXml (x->getChildByName ("Pinned"));
 

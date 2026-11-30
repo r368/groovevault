@@ -4,6 +4,7 @@
 #include <atomic>
 #include "bus/HarmonyBus.h"
 #include "theory/ChordTracker.h"
+#include "theory/Guide.h"
 #include "theory/Patterns.h"
 #include "../../src/engine/PolySynth.h"
 
@@ -107,13 +108,31 @@ namespace hm
             bool previewSynth = true, previewMidiOut = true;
             int tab = 0;
             bool builtTouched = false;   // the Build tab follows the playing chord until you change something
+            int keyMode = -1;            // -1 = detect the song key, else tonicPc + 12 * minor
+            int direction = 0;           // hm::Direction for "Try next"
+            bool guideColour = true;     // allow chords from outside the key
+            bool guideSevenths = true;
+            int progRange = 8;           // how many chords "Drag progression" takes (0 = all)
+            int progLength = 1;          // 1 as played, 2 one bar each, 3 two bars, 4 half bar
         };
         Settings settings;
 
         const juce::Array<LiveSource>& liveSources() const noexcept { return sources; }
         const Detection& liveDetection() const noexcept { return detection; }
         ChordTracker& tracker() noexcept { return chordTracker; }
-        KeyGuess songKey() const { return guessKey (chordTracker.keyWeights()); }
+        KeyGuess songKey() const
+        {
+            std::vector<Chord> chords;
+            for (auto& h : chordTracker.history()) chords.push_back (h.chord);
+            const auto byChords = guessKeyFromChords (chords, chordTracker.keyWeights());
+            return byChords.valid ? byChords : guessKey (chordTracker.keyWeights());
+        }
+        // The key the guide works in: the one you set, or the detected one.
+        Key guideKey() const
+        {
+            if (settings.keyMode >= 0) return Key { settings.keyMode % 12, settings.keyMode >= 12 };
+            return keyFromGuess (songKey(), focusChord());
+        }
 
         // The chord everything is built from: the live chord, unless one is pinned.
         Chord focusChord() const;

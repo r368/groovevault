@@ -198,7 +198,7 @@ namespace hm
             return ev;
         }
 
-        const auto v = voiceChord (ctx.chord, ctx.instrument, ctx.spread, ctx.octaveShift).notes;
+        const auto v = voiceLed (ctx.chord, ctx.instrument, ctx.spread, ctx.octaveShift, ctx.previous).notes;
         if (v.empty()) return ev;
         const int nv = (int) v.size();
 
@@ -330,6 +330,7 @@ namespace hm
     {
         std::vector<NoteEvent> all;
         double t = 0.0;
+        std::vector<int> previous;
         for (size_t i = 0; i < chords.size(); ++i)
         {
             PatternContext ctx;
@@ -340,6 +341,8 @@ namespace hm
             ctx.lengthBeats = chords[i].lengthBeats;
             ctx.beatsPerBar = beatsPerBar;
             ctx.next = chords[(i + 1) % chords.size()].chord;
+            ctx.previous = previous;
+            previous = voiceLed (ctx.chord, inst, spread, octaveShift, previous).notes;
             for (auto e : renderPattern (p, ctx))
             {
                 e.beat += t;
