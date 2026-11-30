@@ -31,6 +31,7 @@ jobs:
         shell: cmd
 
       - name: Harmony unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: build\harmony\HarmonyTests_artefacts\Release\HarmonyTests.exe
         shell: cmd
 
@@ -62,6 +63,7 @@ jobs:
           retention-days: 30
 
       - name: Collect Harmony plugins
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           $out = "GrooveVault-Harmony-Windows"
@@ -78,6 +80,7 @@ jobs:
           "@ | Out-File -Encoding utf8 "$out/INSTALL.txt"
 
       - name: Upload Harmony
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: GrooveVault-Harmony-Windows
