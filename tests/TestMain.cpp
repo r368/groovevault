@@ -221,6 +221,46 @@ public:
             expect (peak > 0.05f && peak < 1.5f, "note " + juce::String (note) + " peak " + juce::String (peak));
         }
 
+        beginTest ("your own sample replaces a pad; gain and tune apply");
+        {
+            KitSampler k;
+            k.prepare (48000.0);
+            KitSampler::UserSamples us;
+            const int kick = KitSampler::soundForNote (36);
+            us.audio[(size_t) kick].setSize (2, 2000);
+            us.audio[(size_t) kick].clear();
+            for (int i = 0; i < 2000; ++i)
+                us.audio[(size_t) kick].setSample (0, i, 0.5f), us.audio[(size_t) kick].setSample (1, i, -0.25f);
+            k.setUserSamples (&us);
+
+            auto hit = [&k] (int note)
+            {
+                juce::AudioBuffer<float> buf (2, 4800);
+                buf.clear();
+                juce::MidiBuffer mb;
+                mb.addEvent (juce::MidiMessage::noteOn (10, note, (juce::uint8) 127), 0);
+                k.render (buf, mb);
+                return buf;
+            };
+
+            auto b = hit (36);
+            expect (b.getSample (0, 100) > 0.0f && b.getSample (1, 100) < 0.0f, "plays the user sample in stereo");
+            expect (std::abs (b.getSample (0, 2500)) < 1.0e-9f, "stops at the sample's end");
+            expect (k.getSamplesInUse() == &us);
+            expect (k.takePadPeak (kick) > 0.5f, "pad hit reported for the Kit page");
+
+            k.setPadGain (kick, 0.0f);
+            expect (hit (36).getMagnitude (0, 0, 4800) < 1.0e-6f, "pad gain 0 silences it");
+            k.setPadGain (kick, 1.0f);
+
+            k.setPadTune (kick, 12.0f);   // an octave up plays twice as fast
+            auto t = hit (36);
+            expect (std::abs (t.getSample (0, 900)) > 0.0f && std::abs (t.getSample (0, 1100)) < 1.0e-9f, "tuned up an octave, it ends at half the length");
+
+            k.setUserSamples (nullptr);
+            expect (hit (38).getMagnitude (0, 0, 4800) > 0.05f, "other pads keep the built-in sound");
+        }
+
         beginTest ("poly synth plays a chord");
         PolySynth synth;
         synth.prepare (48000.0, 512);

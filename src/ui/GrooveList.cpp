@@ -1,43 +1,21 @@
 #include "GrooveList.h"
 #include "Theme.h"
+#include <algorithm>
 
 namespace gv
 {
     namespace
     {
-        void drawStar (juce::Graphics& g, juce::Rectangle<float> r, bool filled)
+        void drawPlayingBars (juce::Graphics& g, juce::Rectangle<float> r)
         {
-            juce::Path p;
-            p.addStar (r.getCentre(), 5, r.getWidth() * 0.22f, r.getWidth() * 0.5f, 0.0f);
-            if (filled) { g.setColour (theme::star); g.fillPath (p); }
-            else        { g.setColour (theme::dimText.withAlpha (0.6f)); g.strokePath (p, juce::PathStrokeType (1.2f)); }
-        }
-
-        void drawPlay (juce::Graphics& g, juce::Rectangle<float> r, bool active)
-        {
-            g.setColour (active ? theme::playing : theme::dimText);
-            if (active)
-            {
-                // "now playing" bars
-                const float w = r.getWidth() / 5.0f;
-                g.fillRect (r.getX() + w * 0.5f, r.getY() + r.getHeight() * 0.35f, w, r.getHeight() * 0.65f);
-                g.fillRect (r.getX() + w * 2.0f, r.getY(), w, r.getHeight());
-                g.fillRect (r.getX() + w * 3.5f, r.getY() + r.getHeight() * 0.2f, w, r.getHeight() * 0.8f);
-                return;
-            }
-            juce::Path p;
-            p.addTriangle (r.getX() + r.getWidth() * 0.15f, r.getY(),
-                           r.getX() + r.getWidth() * 0.15f, r.getBottom(),
-                           r.getRight(), r.getCentreY());
-            g.fillPath (p);
-        }
-
-        void drawHandle (juce::Graphics& g, juce::Rectangle<float> r)
-        {
-            g.setColour (theme::dimText.withAlpha (0.8f));
+            g.setColour (theme::sig);
+            const float w = r.getWidth() / 5.0f;
+            const float hs[] = { 0.55f, 1.0f, 0.75f };
             for (int i = 0; i < 3; ++i)
-                g.fillRect (r.getX(), r.getY() + r.getHeight() * (0.2f + 0.3f * (float) i), r.getWidth(), 1.6f);
+                g.fillRect (r.getX() + w * (0.5f + 1.5f * (float) i), r.getBottom() - r.getHeight() * hs[i], w, r.getHeight() * hs[i]);
         }
+
+        juce::String pretty (const juce::String& s) { return s.substring (0, 1).toUpperCase() + s.substring (1); }
     }
 
     // ------------------------------------------------------------------ Row
@@ -53,27 +31,63 @@ namespace gv
             const auto* item = itemOrNull();
             if (item == nullptr) return;
 
-            if (selected)        g.fillAll (theme::accentDim);
-            else if (row % 2)    g.fillAll (theme::panelHi.withAlpha (0.35f));
+            const bool playing = item->id == owner.playingId;
+            if (selected || playing)  g.fillAll (theme::sigTint);
+            else if (isMouseOver())   g.fillAll (theme::bg2);
+            g.setColour (theme::line.withAlpha (0.6f));
+            g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
             const auto c = layoutRow (getWidth(), getHeight());
-            drawStar (g, c.star.toFloat().withSizeKeepingCentre (14, 14), item->favourite);
-            drawPlay (g, c.play.toFloat().withSizeKeepingCentre (11, 12), item->id == owner.playingId);
+            theme::drawIcon (g, item->favourite ? theme::Icon::StarFilled : theme::Icon::Star,
+                             c.star.toFloat().withSizeKeepingCentre (16, 16), item->favourite ? theme::star : theme::text3);
 
+            auto name = c.name;
+            if (playing)
+            {
+                drawPlayingBars (g, name.removeFromLeft (14).toFloat().withSizeKeepingCentre (12, 11));
+                name.removeFromLeft (8);
+            }
+            if (owner.badgeFor)
+            {
+                const auto badge = owner.badgeFor (*item);
+                if (badge.isNotEmpty())
+                {
+                    g.setFont (theme::mono (12.0f, 500));
+                    g.setColour (theme::sig);
+                    const int bw = (int) juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), badge) + 10;
+                    g.drawText (badge, name.removeFromLeft (bw), juce::Justification::centredLeft);
+                }
+            }
             g.setColour (theme::text);
-            g.setFont (juce::FontOptions (14.5f));
-            g.drawText (item->name, c.name, juce::Justification::centredLeft, true);
+            g.setFont (theme::ui (14.0f, 500));
+            g.drawText (item->name, name, juce::Justification::centredLeft, true);
 
-            g.setColour (theme::dimText);
-            g.setFont (juce::FontOptions (13.5f));
-            g.drawText (juce::String (juce::roundToInt (item->bpm)) + " BPM", c.bpm, juce::Justification::centredRight);
-            g.drawText (item->style.substring (0, 1).toUpperCase() + item->style.substring (1), c.style,
-                        juce::Justification::centredLeft, true);
-            g.drawText (juce::String (juce::roundToInt (item->bars)) + (juce::roundToInt (item->bars) == 1 ? " bar" : " bars"),
-                        c.bars, juce::Justification::centredLeft);
-            g.drawText (item->kind, c.kind, juce::Justification::centredLeft, true);
-            drawHandle (g, c.handle.toFloat().withSizeKeepingCentre (14, 12));
+            g.setColour (theme::text2);
+            g.setFont (theme::ui (13.0f));
+            g.drawText (pretty (item->style), c.style, juce::Justification::centredLeft, true);
+            g.setFont (theme::mono (12.5f));
+            g.drawText (juce::String (juce::roundToInt (item->bpm)), c.bpm, juce::Justification::centredLeft);
+            g.drawText (item->timeSigText(), c.sig, juce::Justification::centredLeft);
+            g.drawText (juce::String (juce::roundToInt (item->bars)), c.bars, juce::Justification::centredLeft);
+
+            if (c.kind.getWidth() > 0)
+            {
+                g.setFont (theme::ui (11.5f, 500));
+                const auto k = pretty (item->kind);
+                const float pw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), k) + 16.0f;
+                auto pill = c.kind.toFloat().removeFromLeft (pw).withSizeKeepingCentre (pw, 20.0f);
+                g.setColour (theme::bg3);
+                g.fillRoundedRectangle (pill, 10.0f);
+                g.setColour (theme::text2);
+                g.drawText (k, pill, juce::Justification::centred);
+            }
+
+            if (isMouseOver (true) || selected)
+                theme::drawIcon (g, theme::Icon::Grip, c.handle.toFloat().withSizeKeepingCentre (16, 16), theme::text3);
         }
+
+        void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+        void mouseExit (const juce::MouseEvent&) override  { repaint(); }
 
         void mouseDown (const juce::MouseEvent& e) override
         {
@@ -82,16 +96,14 @@ namespace gv
             if (item == nullptr) return;
 
             const auto c = layoutRow (getWidth(), getHeight());
-            region = c.star.contains (e.getPosition()) ? 1 : c.play.contains (e.getPosition()) ? 2 : 0;
-
-            if (region == 1)      { if (owner.onToggleFavourite) owner.onToggleFavourite (*item); repaint(); }
-            else if (region == 2) { owner.list.selectRow (row); if (owner.onPlay) owner.onPlay (*item); }
-            else                    owner.list.selectRow (row);
+            onStar = c.star.contains (e.getPosition());
+            if (onStar) { if (owner.onToggleFavourite) owner.onToggleFavourite (*item); repaint(); }
+            else          owner.list.selectRow (row);
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            if (region != 0 || dragStarted || e.getDistanceFromDragStart() < 6)
+            if (onStar || dragStarted || e.getDistanceFromDragStart() < 6)
                 return;
             if (const auto* item = itemOrNull())
             {
@@ -102,7 +114,7 @@ namespace gv
 
         void mouseDoubleClick (const juce::MouseEvent&) override
         {
-            if (region == 0)
+            if (! onStar)
                 if (const auto* item = itemOrNull())
                     if (owner.onPlay) owner.onPlay (*item);
         }
@@ -120,15 +132,14 @@ namespace gv
 
         GrooveList& owner;
         int row = -1;
-        bool selected = false, dragStarted = false;
-        int region = 0;
+        bool selected = false, dragStarted = false, onStar = false;
     };
 
     // ------------------------------------------------------------- GrooveList
     GrooveList::GrooveList()
     {
-        list.setRowHeight (28);
-        list.setColour (juce::ListBox::backgroundColourId, theme::panel);
+        list.setRowHeight (rowH);
+        list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         list.setMultipleSelectionEnabled (false);
         addAndMakeVisible (list);
     }
@@ -137,18 +148,37 @@ namespace gv
     {
         Columns c;
         juce::Rectangle<int> r (0, 0, width, height);
-        r.removeFromLeft (4);
-        c.star   = r.removeFromLeft (26);
-        c.play   = r.removeFromLeft (26);
+        r.removeFromLeft (8);
+        c.star   = r.removeFromLeft (28);
         r.removeFromLeft (6);
-        c.handle = r.removeFromRight (30);
-        const bool narrow = width < 640;
-        c.kind   = r.removeFromRight (narrow ? 0 : 60);
-        c.bars   = r.removeFromRight (62);
-        c.style  = r.removeFromRight (narrow ? 80 : 110);
-        c.bpm    = r.removeFromRight (74).withTrimmedRight (14);
-        c.name   = r;
+        c.handle = r.removeFromRight (36);
+        const bool narrow = width < 620;
+        c.kind   = r.removeFromRight (narrow ? 0 : 70);
+        c.bars   = r.removeFromRight (48);
+        c.sig    = r.removeFromRight (narrow ? 0 : 50);
+        c.bpm    = r.removeFromRight (52);
+        c.style  = r.removeFromRight (narrow ? 90 : 120);
+        c.name   = r.withTrimmedRight (12);
         return c;
+    }
+
+    void GrooveList::applySort (std::vector<const LibraryItem*>& v, Sort s, bool desc)
+    {
+        if (s == Sort::None) return;
+        std::stable_sort (v.begin(), v.end(), [s, desc] (const LibraryItem* a, const LibraryItem* b)
+        {
+            int c = 0;
+            switch (s)
+            {
+                case Sort::Name:  c = a->name.compareNatural (b->name); break;
+                case Sort::Style: c = a->style.compareNatural (b->style); break;
+                case Sort::Bpm:   c = a->bpm < b->bpm ? -1 : (b->bpm < a->bpm ? 1 : 0); break;
+                case Sort::Bars:  c = a->bars < b->bars ? -1 : (b->bars < a->bars ? 1 : 0); break;
+                case Sort::Type:  c = a->kind.compare (b->kind); break;
+                case Sort::None:  break;
+            }
+            return desc ? c > 0 : c < 0;
+        });
     }
 
     void GrooveList::setItems (std::vector<const LibraryItem*> newView)
@@ -159,7 +189,7 @@ namespace gv
         view = std::move (newView);
         list.updateContent();
         setSelectedId (selectedId, false);
-        repaint();   // header shows the count
+        repaint();
     }
 
     void GrooveList::setSelectedId (juce::int64 id, bool scrollTo)
@@ -208,23 +238,58 @@ namespace gv
 
     void GrooveList::resized()
     {
-        list.setBounds (getLocalBounds().withTrimmedTop (22));
+        list.setBounds (getLocalBounds().withTrimmedTop (headerH));
     }
 
     void GrooveList::paint (juce::Graphics& g)
     {
-        // Column header
-        auto header = getLocalBounds().removeFromTop (22);
-        g.setColour (theme::panelHi);
-        g.fillRect (header);
-        const auto c = layoutRow (getWidth() - list.getVerticalScrollBar().getWidth(), 22);
-        g.setColour (theme::dimText);
-        g.setFont (juce::FontOptions (12.0f));
-        g.drawText ("Name (" + juce::String ((int) view.size()) + ")", c.name, juce::Justification::centredLeft);
-        g.drawText ("Tempo", c.bpm, juce::Justification::centredRight);
-        g.drawText ("Style", c.style, juce::Justification::centredLeft);
-        g.drawText ("Length", c.bars, juce::Justification::centredLeft);
-        g.drawText ("Type", c.kind, juce::Justification::centredLeft);
-        g.drawText ("Drag", c.handle, juce::Justification::centredLeft);
+        auto header = getLocalBounds().removeFromTop (headerH);
+        g.setColour (theme::line);
+        g.fillRect (header.removeFromBottom (1));
+        const auto c = layoutRow (getWidth() - list.getVerticalScrollBar().getWidth(), headerH);
+
+        auto col = [&] (const char* text, juce::Rectangle<int> r, Sort s)
+        {
+            if (r.getWidth() <= 0) return;
+            juce::String t (text);
+            if (s != Sort::None && sort == s) t << (sortDescending ? "  v" : "  ^");
+            g.setColour (s != Sort::None && sort == s ? theme::text2 : theme::text3);
+            g.setFont (theme::label());
+            g.drawText (t.toUpperCase(), r, juce::Justification::centredLeft, false);
+        };
+        col ("Name", c.name, Sort::Name);
+        col ("Style", c.style, Sort::Style);
+        col ("BPM", c.bpm, Sort::Bpm);
+        col ("Sig", c.sig, Sort::None);
+        col ("Bars", c.bars, Sort::Bars);
+        col ("Type", c.kind, Sort::Type);
+    }
+
+    void GrooveList::paintOverChildren (juce::Graphics& g)
+    {
+        if (view.empty() && emptyText.isNotEmpty())
+        {
+            g.setColour (theme::text3);
+            g.setFont (theme::ui (13.5f));
+            g.drawFittedText (emptyText, getLocalBounds().withTrimmedTop (headerH).reduced (40, 20), juce::Justification::centred, 3);
+        }
+    }
+
+    void GrooveList::mouseUp (const juce::MouseEvent& e)
+    {
+        if (e.y >= headerH) return;
+        const auto c = layoutRow (getWidth() - list.getVerticalScrollBar().getWidth(), headerH);
+        Sort s = Sort::None;
+        if (c.name.contains (e.getPosition()))       s = Sort::Name;
+        else if (c.style.contains (e.getPosition())) s = Sort::Style;
+        else if (c.bpm.contains (e.getPosition()))   s = Sort::Bpm;
+        else if (c.bars.contains (e.getPosition()))  s = Sort::Bars;
+        else if (c.kind.contains (e.getPosition()))  s = Sort::Type;
+        if (s == Sort::None) return;
+
+        if (sort == s) { if (sortDescending) { sort = Sort::None; sortDescending = false; } else sortDescending = true; }
+        else           { sort = s; sortDescending = false; }
+        repaint();
+        if (onSortChanged) onSortChanged();
     }
 }

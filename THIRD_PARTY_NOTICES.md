@@ -25,3 +25,9 @@
 - Source: https://github.com/juce-framework/JUCE (fetched at build time, tag 8.0.10)
 - Licence: JUCE 8 licence (AGPLv3 or commercial JUCE licence; the Starter/Personal tier no longer requires a splash screen).
 - **Re-check the licence tier before any paid release.**
+
+## Inter and JetBrains Mono (interface fonts)
+
+- Inter by Rasmus Andersson, JetBrains Mono by JetBrains.
+- Licence: **SIL Open Font License 1.1**. Full texts: `resources/fonts/Inter-LICENSE.txt`, `resources/fonts/JetBrainsMono-OFL.txt`.
+- Embedded in the plugin binaries for the user interface only.

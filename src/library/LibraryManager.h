@@ -33,6 +33,7 @@ namespace gv
 
         // Adds an item (e.g. a converted clip) to the DB and the in-memory list. Returns its id, 0 on failure.
         juce::int64 addItem (LibraryItem item);
+        int addItems (std::vector<LibraryItem> newItems);   // one transaction; returns how many were added
         void notePlayed (juce::int64 id);
 
         // Reads the item's MIDI file and builds a loop. Message thread.

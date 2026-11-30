@@ -44,7 +44,7 @@ namespace gv
         juce::Label sourceLabel { {}, "Clip made for:" };
         juce::ListBox table { "notes", this };
         juce::TextButton previewButton { "Preview loop" }, saveButton { "Save to library" }, exportButton { "Export..." };
-        DragButton dragButton { "DRAG CONVERTED" };
+        DragButton dragButton { "Drag to a track" };
         juce::String status;
         bool statusIsError = false;
         std::unique_ptr<juce::FileChooser> chooser;

@@ -130,6 +130,20 @@ namespace gv
         return item.id;
     }
 
+    int LibraryManager::addItems (std::vector<LibraryItem> newItems)
+    {
+        if (state.load() != State::Ready) return 0;
+        int added = 0;
+        db.begin();
+        for (auto& it : newItems)
+        {
+            it.id = db.insertItem (it);
+            if (it.id != 0) { items.push_back (it); ++added; }
+        }
+        db.commit();
+        return added;
+    }
+
     void LibraryManager::notePlayed (juce::int64 id)
     {
         if (state.load() != State::Ready) return;

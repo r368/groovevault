@@ -158,6 +158,29 @@ namespace gv
         };
     }
 
+    KitSampler::KitSampler()
+    {
+        for (int i = 0; i < numSounds; ++i)
+        {
+            padGain[(size_t) i].store (1.0f);
+            padRate[(size_t) i].store (1.0f);
+            padHit[(size_t) i].store (0.0f);
+        }
+    }
+
+    int KitSampler::noteForSound (int s) noexcept
+    {
+        static const int notes[] = { 36, 38, 37, 39, 42, 44, 46, 45, 47, 50, 49, 51, 53 };
+        return juce::isPositiveAndBelow (s, (int) numSounds) ? notes[s] : 36;
+    }
+
+    juce::String KitSampler::soundName (int s)
+    {
+        static const char* names[] = { "Kick", "Snare", "Rim", "Clap", "Closed hat", "Pedal hat", "Open hat",
+                                       "Low tom", "Mid tom", "High tom", "Crash", "Ride", "Ride bell" };
+        return juce::isPositiveAndBelow (s, (int) numSounds) ? names[s] : "";
+    }
+
     void KitSampler::prepare (double sampleRate)
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
@@ -223,7 +246,10 @@ namespace gv
         auto& v = voices[(size_t) nextVoice];
         nextVoice = (nextVoice + 1) % (int) voices.size();
         v.sound = sound;
-        v.pos = 0;
+        v.pos = 0.0;
+        v.rate = padRate[(size_t) sound].load();
+        velocity *= padGain[(size_t) sound].load();
+        padHit[(size_t) sound].store (juce::jmax (padHit[(size_t) sound].load(), velocity));
         v.gain = velocity * velocity;   // perceptual velocity curve
         v.pan = pans[(size_t) sound];
         v.fadeOut = -1;
@@ -242,23 +268,47 @@ namespace gv
                 continue;
 
             const auto& s = samples[(size_t) v.sound];
-            const float gl = masterGain * v.gain * std::sqrt (1.0f - v.pan);
-            const float gr = masterGain * v.gain * std::sqrt (v.pan);
+            const juce::AudioBuffer<float>* user = nullptr;
+            if (blockSamples != nullptr && blockSamples->audio[(size_t) v.sound].getNumSamples() > 0)
+                user = &blockSamples->audio[(size_t) v.sound];
+
+            const int len = user != nullptr ? user->getNumSamples() : (int) s.size();
+            const float* uL = user != nullptr ? user->getReadPointer (0) : nullptr;
+            const float* uR = user != nullptr ? user->getReadPointer (juce::jmin (1, user->getNumChannels() - 1)) : nullptr;
+            // Your samples play in stereo as they are; the built-in ones are panned around the kit.
+            const float gl = masterGain * v.gain * (user != nullptr ? 1.0f : std::sqrt (1.0f - v.pan));
+            const float gr = masterGain * v.gain * (user != nullptr ? 1.0f : std::sqrt (v.pan));
 
             for (int i = start; i < start + num; ++i)
             {
-                if (v.pos >= (int) s.size() || v.fadeOut == 0)
+                const int i0 = (int) v.pos;
+                if (i0 + 1 >= len || v.fadeOut == 0)
                 {
                     v.sound = -1;
                     break;
                 }
 
-                float x = s[(size_t) v.pos++];
-                if (v.fadeOut > 0)
-                    x *= (float) --v.fadeOut / (float) fadeLen;
+                const float fr = (float) (v.pos - i0);
+                float xl, xr;
+                if (user != nullptr)
+                {
+                    xl = uL[i0] + fr * (uL[i0 + 1] - uL[i0]);
+                    xr = uR[i0] + fr * (uR[i0 + 1] - uR[i0]);
+                }
+                else
+                {
+                    xl = xr = s[(size_t) i0] + fr * (s[(size_t) i0 + 1] - s[(size_t) i0]);
+                }
+                v.pos += v.rate;
 
-                if (R != nullptr) { L[i] += x * gl; R[i] += x * gr; }
-                else              { L[i] += x * (gl + gr) * 0.5f; }
+                if (v.fadeOut > 0)
+                {
+                    const float f = (float) --v.fadeOut / (float) fadeLen;
+                    xl *= f; xr *= f;
+                }
+
+                if (R != nullptr) { L[i] += xl * gl; R[i] += xr * gr; }
+                else              { L[i] += (xl * gl + xr * gr) * 0.5f; }
             }
         }
     }
@@ -267,6 +317,9 @@ namespace gv
     {
         if (buffer.getNumChannels() == 0)
             return;
+
+        blockSamples = userSamples.load();
+        samplesInUse.store (blockSamples);
 
         int pos = 0;
         const int total = buffer.getNumSamples();

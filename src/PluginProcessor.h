@@ -10,6 +10,7 @@
 #include "library/DrumMapLibrary.h"
 #include "engine/ClipConverter.h"
 #include "library/GrooveSearch.h"
+#include "engine/UserKit.h"
 
 #ifndef GV_MELODIC
  #define GV_MELODIC 0
@@ -77,6 +78,15 @@ public:
     gv::Feel getFeel() const noexcept { return feel; }
     std::unique_ptr<gv::Pattern> loadPatternWithFeel (const gv::LibraryItem& item) const;
 
+    // ---- your own samples on the built-in kit (Drums plugin) ----
+   #if ! GV_MELODIC
+    gv::UserKit& getUserKit() noexcept              { return userKit; }
+    gv::KitSampler& getKit() noexcept               { return kit; }
+   #endif
+
+    // The loop that's loaded right now (for the pattern preview). Message thread.
+    std::shared_ptr<const gv::Pattern> getLoadedPattern() const { return loadedPattern; }
+
     // ---- pattern search (Drums plugin) ----
     gv::GrooveSearch& getGrooveSearch() noexcept   { return grooveSearch; }
     void startSearchIndexing();                    // reads the library's grooves in the background
@@ -138,7 +148,10 @@ private:
     gv::PolySynth synth;
    #else
     gv::KitSampler kit;
+    gv::UserKit userKit { kit };
+    juce::var pendingKit;
    #endif
+    std::shared_ptr<const gv::Pattern> loadedPattern;
 
     juce::MidiBuffer generated, soundMidi, remapped;
     gv::DrumMapLibrary drumMaps;

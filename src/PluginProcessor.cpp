@@ -28,6 +28,7 @@ void GrooveVaultProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     synth.prepare (sampleRate, samplesPerBlock);
    #else
     kit.prepare (sampleRate);
+    userKit.rebuild();   // your samples at the new rate
    #endif
     generated.ensureSize (4096);
     remapped.ensureSize (4096);
@@ -168,6 +169,15 @@ void GrooveVaultProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 void GrooveVaultProcessor::timerCallback()
 {
     player.collectGarbage();
+   #if ! GV_MELODIC
+    userKit.collectGarbage();
+    if (! pendingKit.isVoid())
+    {
+        juce::StringArray missing;
+        userKit.fromJson (pendingKit, missing);
+        pendingKit = juce::var();
+    }
+   #endif
 
     if (pendingTransportPort.isNotEmpty())
     {
@@ -252,6 +262,7 @@ void GrooveVaultProcessor::selectItem (juce::int64 itemId)
     {
         if (auto pattern = loadPatternWithFeel (*item))
         {
+            loadedPattern = std::make_shared<const gv::Pattern> (*pattern);
             selectedItemId = itemId;
             previewingConverted = false;
             player.setPattern (std::move (pattern));
@@ -283,6 +294,7 @@ void GrooveVaultProcessor::previewConvertedClip()
 {
     if (auto p = converter.buildPattern())
     {
+        loadedPattern = std::make_shared<const gv::Pattern> (*p);
         player.setPattern (std::move (p));
         selectedItemId = 0;
         previewingConverted = true;
@@ -351,6 +363,10 @@ void GrooveVaultProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("transportPort", transportPortName, nullptr);
     state.setProperty ("convSourceMap", converterSourceMap, nullptr);
     state.setProperty ("feel", (int) feel, nullptr);
+   #if ! GV_MELODIC
+    if (userKit.numLoaded() > 0 || userKit.name != "Built-in kit")
+        state.setProperty ("kit", juce::JSON::toString (userKit.toJson(), true), nullptr);
+   #endif
     state.setProperty ("searchQuery", searchQuery.toString(), nullptr);
     state.setProperty ("searchHalfDouble", searchHalfDouble, nullptr);
     if (converter.isLoaded() && converter.getSourceFile().existsAsFile())
@@ -388,6 +404,10 @@ void GrooveVaultProcessor::setStateInformation (const void* data, int sizeInByte
     pendingTransportPort   = state.getProperty ("transportPort").toString();
     converterSourceMap     = state.getProperty ("convSourceMap", "General MIDI").toString();
     feel                   = (gv::Feel) juce::jlimit (0, 2, (int) state.getProperty ("feel", 0));
+   #if ! GV_MELODIC
+    if (state.hasProperty ("kit"))
+        pendingKit = juce::JSON::parse (state.getProperty ("kit").toString());   // loaded on the message thread
+   #endif
     searchQuery            = gv::GrooveQuery::fromString (state.getProperty ("searchQuery").toString());
     searchHalfDouble       = (bool) state.getProperty ("searchHalfDouble", true);
     pendingConverterPath   = state.getProperty ("convClip").toString();

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(GrooveVault VERSION 0.3.0 LANGUAGES C CXX)
+project(GrooveVault VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,6 +45,11 @@ set(GV_PLUGIN_SOURCES
     ${GV_ENGINE_SOURCES}
     src/library/LibraryManager.cpp
     src/library/DrumMapLibrary.cpp
+    src/library/UserImport.cpp
+    src/engine/UserKit.cpp
+    src/export/AudioExporter.cpp
+    src/ui/Theme.cpp
+    src/ui/KitPanel.cpp
     src/ui/GrooveList.cpp
     src/ui/ConvertPanel.cpp
     src/ui/MapEditor.cpp
@@ -57,6 +62,12 @@ juce_add_binary_data(GVDrumsData   HEADER_NAME GVData.h NAMESPACE GVData
                      SOURCES resources/drums/groove-v1.0.0-midionly.zip)
 juce_add_binary_data(GVMelodicData HEADER_NAME GVData.h NAMESPACE GVData
                      SOURCES resources/melodic/melodic_pack.zip)
+juce_add_binary_data(GVFonts HEADER_NAME GVFonts.h NAMESPACE GVFonts
+                     SOURCES resources/fonts/Inter-Regular.ttf
+                             resources/fonts/Inter-Medium.ttf
+                             resources/fonts/Inter-SemiBold.ttf
+                             resources/fonts/JetBrainsMono-Regular.ttf
+                             resources/fonts/JetBrainsMono-Medium.ttf)
 
 # --- One plugin per flavour ---------------------------------------------------
 function(gv_add_flavour target product code melodic data)
@@ -83,11 +94,13 @@ function(gv_add_flavour target product code melodic data)
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0)
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_USE_MP3AUDIOFORMAT=1)
 
     target_link_libraries(${target}
         PRIVATE
             ${data}
+            GVFonts
             gv_sqlite
             juce::juce_audio_utils
             juce::juce_audio_formats
