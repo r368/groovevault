@@ -11,6 +11,7 @@
 #include "../src/engine/ClipConverter.h"
 #include "../src/library/Recommender.h"
 #include "../src/library/Importer.h"
+#include "../src/library/GrooveSearch.h"
 #include "../src/export/MidiExporter.h"
 #include <cmath>
 #include <iostream>
@@ -323,9 +324,39 @@ public:
             auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("gv_test_" + juce::String (juce::Random::getSystemRandom().nextInt()));
             LibraryDB db;
             expect (db.open (tmp.getChildFile ("library.db")));
+            {
+                // Diagnostics for each step of the install, so a failure on another OS says where it broke.
+                juce::MemoryInputStream ms (zip.getData(), zip.getSize(), false);
+                juce::ZipFile zf (ms);
+                const auto diag = tmp.getChildFile ("unzip_check");
+                const auto r = zf.uncompressTo (diag, true);
+                logMessage ("zip entries: " + juce::String (zf.getNumEntries()) + ", unzip: " + (r.wasOk() ? juce::String ("ok") : r.getErrorMessage()));
+                const auto top = diag.getChildFile (pack == Importer::Pack::GrooveMidiDataset ? "groove" : "melodic");
+                const auto csv = top.getChildFile ("info.csv");
+                juce::StringArray lines;
+                csv.readLines (lines);
+                logMessage ("info.csv exists: " + juce::String (csv.existsAsFile() ? "yes" : "no") + ", lines: " + juce::String (lines.size())
+                            + ", files unpacked: " + juce::String (top.getNumberOfChildFiles (juce::File::findFiles, "*")
+                                                                  + (int) top.findChildFiles (juce::File::findFiles, true, "*.mid").size()));
+                if (lines.size() > 1)
+                {
+                    const auto header = Importer::parseCsvLine (lines[0]);
+                    const auto first = Importer::parseCsvLine (lines[1]);
+                    const auto rel = first[header.indexOf ("midi_filename")];
+                    logMessage ("first midi: " + rel + " -> exists: " + (top.getChildFile (rel).existsAsFile() ? "yes" : "no"));
+                }
+                diag.deleteRecursively();
+            }
+
             const int added = Importer::installBundledPack (db, zip.getData(), zip.getSize(), tmp.getChildFile ("Packs"), pack, {});
             logMessage ("items added: " + juce::String (added));
             expect (added >= minItems);
+            if (added <= 0)
+            {
+                db.close();
+                tmp.deleteRecursively();
+                continue;
+            }
 
             auto items = db.loadAllItems();
             expectEquals ((int) items.size(), added);
@@ -344,6 +375,44 @@ public:
             }
             expectEquals (empty, 0);
             logMessage ("patterns checked: " + juce::String (checked));
+
+            if (pack == Importer::Pack::GrooveMidiDataset)
+            {
+                beginTest ("pattern search over the whole GMD");
+                GrooveSearch gs;
+                std::vector<juce::String> paths;
+                for (auto& it : items) if (it.bars <= 8.0) paths.push_back (it.path);
+                auto t0 = juce::Time::getMillisecondCounterHiRes();
+                gs.startIndexing (paths);
+                while (! gs.collectIfReady()) juce::Thread::sleep (20);
+                logMessage ("index built in " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 0) + " ms");
+
+                GrooveQuery q;   // kick 1 and the "and" of 3, snare 2 and 4, 8th hats
+                for (int s : { 0, 10 })    q.set ((int) SearchLane::Kick, s, true);
+                for (int s : { 4, 12 })    q.set ((int) SearchLane::Snare, s, true);
+                for (int s = 0; s < 16; s += 2) q.set ((int) SearchLane::HiHat, s, true);
+
+                std::vector<const LibraryItem*> cands;
+                for (auto& it : items) cands.push_back (&it);
+                t0 = juce::Time::getMillisecondCounterHiRes();
+                auto res = gs.search (q, cands, true, 120.0);
+                logMessage ("search took " + juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 0) + " ms, "
+                            + juce::String ((int) res.size()) + " results");
+                expect (res.size() >= 20);
+                for (size_t i = 0; i < std::min<size_t> (5, res.size()); ++i)
+                    logMessage ("  " + juce::String (res[i].score, 2) + " " + feelName (res[i].feel) + "  " + res[i].item->name);
+                expect (! res.empty() && res.front().score > 0.8f);
+
+                GrooveQuery half;   // half-time feel: kick on 1, snare on 3
+                half.set ((int) SearchLane::Kick, 0, true);
+                half.set ((int) SearchLane::Snare, 8, true);
+                for (int s = 0; s < 16; s += 2) half.set ((int) SearchLane::HiHat, s, true);
+                auto hres = gs.search (half, cands, true, 140.0);
+                int halfFeel = 0;
+                for (auto& r : hres) if (r.feel == Feel::Half) ++halfFeel;
+                logMessage ("half-time query: " + juce::String ((int) hres.size()) + " results, " + juce::String (halfFeel) + " at half-time");
+                expect (halfFeel > 0);
+            }
 
             db.setFavourite (items[0].id, true);
             expect (db.loadAllItems()[0].favourite);
@@ -506,6 +575,128 @@ public:
     }
 };
 
+class SearchTests final : public juce::UnitTest
+{
+public:
+    SearchTests() : juce::UnitTest ("Pattern search + feel", "GrooveVault") {}
+
+    static juce::File writeClip (const juce::File& dir, const juce::String& name, int bars,
+                                 std::initializer_list<std::pair<int, std::vector<double>>> perBar)
+    {
+        juce::MidiMessageSequence seq;
+        for (int b = 0; b < bars; ++b)
+            for (auto& [note, beats] : perBar)
+                for (double beat : beats)
+                {
+                    const double t = (b * 4.0 + beat) * 480.0;
+                    seq.addEvent (juce::MidiMessage::noteOn (10, note, (juce::uint8) 100), t);
+                    seq.addEvent (juce::MidiMessage::noteOff (10, note), t + 60.0);
+                }
+        seq.updateMatchedPairs();
+        juce::MidiFile mf;
+        mf.setTicksPerQuarterNote (480);
+        mf.addTrack (seq);
+        auto f = dir.getChildFile (name + ".mid");
+        juce::FileOutputStream out (f);
+        out.setPosition (0); out.truncate();
+        mf.writeTo (out);
+        return f;
+    }
+
+    void runTest() override
+    {
+        beginTest ("half-time stretches, double-time squeezes and fills the bar");
+        {
+            auto p = quarterNotes (36, 4.0);
+            applyFeel (*p, Feel::Half);
+            expectWithinAbsoluteError (p->lengthBeats, 8.0, 1e-9);
+            std::vector<double> ons;
+            for (auto& e : p->events) if (e.isNoteOn) ons.push_back (e.beat);
+            expect (ons == std::vector<double> ({ 0.0, 2.0, 4.0, 6.0 }));
+
+            auto d = quarterNotes (36, 4.0);
+            applyFeel (*d, Feel::Double);
+            expectWithinAbsoluteError (d->lengthBeats, 4.0, 1e-9);   // 2 beats, repeated to a full bar
+            ons.clear();
+            for (auto& e : d->events) if (e.isNoteOn) ons.push_back (e.beat);
+            expect (ons == std::vector<double> ({ 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5 }));
+
+            auto two = quarterNotes (36, 8.0);
+            applyFeel (*two, Feel::Double);
+            expectWithinAbsoluteError (two->lengthBeats, 4.0, 1e-9);
+        }
+
+        beginTest ("query grid: quantise, round trip");
+        {
+            Pattern p;
+            p.events = { { 0.02, true, 36, 100 }, { 0.98, true, 38, 100 }, { 3.97, true, 36, 90 }, { 2.0, true, 56, 90 } };
+            auto q = GrooveQuery::fromPattern (p, 1);
+            expect (q.get ((int) SearchLane::Kick, 0));
+            expect (q.get ((int) SearchLane::Snare, 4));
+            expect (q.get ((int) SearchLane::Kick, 0));   // 3.97 is just before the loop point
+            expectEquals (q.numHits(), 2);                 // cowbell isn't searched
+            auto r = GrooveQuery::fromString (q.toString());
+            expect (r.steps == q.steps && r.bars == q.bars);
+        }
+
+        beginTest ("finds straight, half-time and double-time matches");
+        {
+            auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("gv_search_" + juce::String (juce::Random::getSystemRandom().nextInt()));
+            dir.createDirectory();
+            const std::vector<double> eighths { 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5 };
+            auto rock = writeClip (dir, "rock", 2, { { 36, { 0, 2 } }, { 38, { 1, 3 } }, { 42, eighths } });
+            auto halfT = writeClip (dir, "half", 2, { { 36, { 0 } }, { 38, { 2 } }, { 42, eighths } });
+            auto busy = writeClip (dir, "busy", 2, { { 36, { 0, 0.75, 1.5, 2.25, 3 } }, { 38, { 0.5, 2.5 } } });
+
+            std::vector<LibraryItem> items (3);
+            const juce::File files[] = { rock, halfT, busy };
+            for (int i = 0; i < 3; ++i)
+            {
+                items[(size_t) i].id = i + 1;
+                items[(size_t) i].name = files[i].getFileNameWithoutExtension();
+                items[(size_t) i].path = files[i].getFullPathName();
+                items[(size_t) i].bars = 2; items[(size_t) i].lengthBeats = 8; items[(size_t) i].bpm = 100;
+            }
+            std::vector<const LibraryItem*> cands { &items[0], &items[1], &items[2] };
+            GrooveSearch gs;
+
+            auto top = [&] (const GrooveQuery& q, bool halfDouble)
+            {
+                auto r = gs.search (q, cands, halfDouble, 100.0);
+                return r.empty() ? SearchResult {} : r.front();
+            };
+
+            GrooveQuery q;   // the rock beat
+            q.set (0, 0, true); q.set (0, 8, true); q.set (1, 4, true); q.set (1, 12, true);
+            auto r = top (q, true);
+            expect (r.item == &items[0] && r.feel == Feel::Normal && r.score > 0.9f);
+
+            GrooveQuery dbl;   // rock at double time: kick every beat, snare on every "and"
+            for (int s : { 0, 4, 8, 12 })  dbl.set (0, s, true);
+            for (int s : { 2, 6, 10, 14 }) dbl.set (1, s, true);
+            r = top (dbl, true);
+            expect (r.item == &items[0] && r.feel == Feel::Double);
+            r = top (dbl, false);
+            expect (r.item == nullptr || r.feel == Feel::Normal);
+
+            GrooveQuery hq;   // kick on 1, snare on 3 = the half-time groove, or rock played half-time
+            hq.set (0, 0, true); hq.set (1, 8, true);
+            auto all = gs.search (hq, cands, true, 100.0);
+            bool sawHalfRock = false, sawStraightHalf = false;
+            for (auto& x : all)
+            {
+                if (x.item == &items[0] && x.feel == Feel::Half) sawHalfRock = true;
+                if (x.item == &items[1] && x.feel == Feel::Normal) sawStraightHalf = true;
+            }
+            expect (sawHalfRock && sawStraightHalf);
+            expect (all.front().item == &items[1]);   // the straight reading wins a tie
+
+            dir.deleteRecursively();
+        }
+    }
+};
+
+static SearchTests searchTests;
 static DrumMapTests drumMapTests;
 static RecommenderTests recommenderTests;
 static PlayerTests playerTests;

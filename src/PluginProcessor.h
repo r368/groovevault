@@ -9,6 +9,7 @@
 #include "library/LibraryManager.h"
 #include "library/DrumMapLibrary.h"
 #include "engine/ClipConverter.h"
+#include "library/GrooveSearch.h"
 
 #ifndef GV_MELODIC
  #define GV_MELODIC 0
@@ -71,6 +72,23 @@ public:
     juce::int64 getSelectedItemId() const noexcept  { return selectedItemId; }
     const gv::LibraryItem* getSelectedItem() const  { return library.findItem (selectedItemId); }
 
+    // Half-time / double-time for the selected library groove: playback, drag, export.
+    void setFeel (gv::Feel f);
+    gv::Feel getFeel() const noexcept { return feel; }
+    std::unique_ptr<gv::Pattern> loadPatternWithFeel (const gv::LibraryItem& item) const;
+
+    // ---- pattern search (Drums plugin) ----
+    gv::GrooveSearch& getGrooveSearch() noexcept   { return grooveSearch; }
+    void startSearchIndexing();                    // reads the library's grooves in the background
+    gv::GrooveQuery searchQuery;
+    bool searchHalfDouble = true;
+
+    // Capture: notes played into the plugin's track while the DAW plays fill the search grid.
+    struct CapturedNote { double ppq; int note; int velocity; };
+    void setCaptureArmed (bool on)                { captureArmed.store (on); }
+    bool isCaptureArmed() const noexcept          { return captureArmed.load(); }
+    void drainCapturedNotes (std::vector<CapturedNote>& out);
+
     // Tempo used for export/drag: host tempo if there is a host, else the manual BPM.
     double getExportBpm() const;
 
@@ -107,6 +125,7 @@ public:
 
     // Bumps whenever the library finishes loading, so editors know to refresh.
     std::atomic<int> libraryGeneration { 0 };
+    std::atomic<int> searchGeneration { 0 };   // bumps when the search index finishes
 
 private:
     void timerCallback() override;
@@ -133,6 +152,12 @@ private:
     juce::String pendingConverterPath, pendingConverterAssign, pendingOutputMap;
     juce::int64 selectedItemId = 0;
     juce::int64 pendingRestoreId = 0;
+    gv::Feel feel = gv::Feel::Normal;
+    gv::GrooveSearch grooveSearch;
+
+    std::atomic<bool> captureArmed { false };
+    std::array<CapturedNote, 512> captureBuffer {};
+    juce::AbstractFifo captureFifo { 512 };
 
     std::unique_ptr<juce::MidiOutput> transportOut;
     juce::String transportPortName, pendingTransportPort;

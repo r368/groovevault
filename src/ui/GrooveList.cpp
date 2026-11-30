@@ -159,7 +159,7 @@ namespace gv
         view = std::move (newView);
         list.updateContent();
         setSelectedId (selectedId, false);
-        list.repaint();
+        repaint();   // header shows the count
     }
 
     void GrooveList::setSelectedId (juce::int64 id, bool scrollTo)

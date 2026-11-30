@@ -15,6 +15,46 @@ namespace gv
         });
     }
 
+    double feelScale (Feel f) noexcept
+    {
+        return f == Feel::Half ? 2.0 : f == Feel::Double ? 0.5 : 1.0;
+    }
+
+    juce::String feelName (Feel f)
+    {
+        return f == Feel::Half ? "Half-time" : f == Feel::Double ? "Double-time" : "Normal";
+    }
+
+    void applyFeel (Pattern& p, Feel f)
+    {
+        const double s = feelScale (f);
+        if (f == Feel::Normal)
+            return;
+
+        for (auto& e : p.events)
+            e.beat *= s;
+        p.lengthBeats *= s;
+
+        const double qpb = 4.0 * p.timeSigNum / std::max (1, p.timeSigDen);
+        const double bars = p.lengthBeats / qpb;
+        if (bars < 1.0 - 1.0e-6 || std::abs (bars - std::round (bars)) > 1.0e-6)
+        {
+            // Repeat until it fills whole bars (only happens when compressing).
+            const double target = std::max (1.0, std::ceil (bars - 1.0e-6)) * qpb;
+            const auto one = p.events;
+            const double len = p.lengthBeats;
+            for (double offset = len; offset < target - 1.0e-9; offset += len)
+                for (auto e : one)
+                {
+                    e.beat += offset;
+                    if (e.beat < target - 1.0e-9)
+                        p.events.push_back (e);
+                }
+            p.lengthBeats = target;
+        }
+        p.sortEvents();
+    }
+
     double midiFileLengthBeats (const juce::MidiFile& file)
     {
         const double tpq = file.getTimeFormat() > 0 ? (double) file.getTimeFormat() : 480.0;

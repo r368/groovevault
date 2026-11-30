@@ -40,6 +40,15 @@ namespace gv
                                  bool drumMode, int timeSigNum = 4, int timeSigDen = 4,
                                  const std::function<int (int)>& noteMapper = {});
 
+    // Half-time / double-time.
+    enum class Feel { Normal = 0, Half = 1, Double = 2 };
+    double feelScale (Feel f) noexcept;          // Half = 2 (stretch), Double = 0.5 (compress)
+    juce::String feelName (Feel f);
+
+    // Stretches or compresses a pattern in time. A result shorter than a whole bar
+    // (e.g. a 1-bar loop at double time) is repeated until it fills one.
+    void applyFeel (Pattern& p, Feel f);
+
     // Total length of a MIDI file's note content in quarter notes.
     double midiFileLengthBeats (const juce::MidiFile& file);
 }

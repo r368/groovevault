@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(GrooveVault VERSION 0.2.0 LANGUAGES C CXX)
+project(GrooveVault VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,6 +36,7 @@ set(GV_ENGINE_SOURCES
     src/engine/PolySynth.cpp
     src/engine/ClipConverter.cpp
     src/library/Recommender.cpp
+    src/library/GrooveSearch.cpp
     src/library/Importer.cpp
     src/library/LibraryDB.cpp
     src/export/MidiExporter.cpp)
@@ -47,6 +48,7 @@ set(GV_PLUGIN_SOURCES
     src/ui/GrooveList.cpp
     src/ui/ConvertPanel.cpp
     src/ui/MapEditor.cpp
+    src/ui/SearchPanel.cpp
     src/PluginProcessor.cpp
     src/PluginEditor.cpp)
 
